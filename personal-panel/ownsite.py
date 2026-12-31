@@ -3,11 +3,14 @@ import argparse
 import errno
 import ipaddress
 import json
+import os
 from pathlib import Path
+import pwd
 import socket
 import ssl
 import sqlite3
 import subprocess
+import sys
 import time
 
 import h2.config
@@ -105,13 +108,36 @@ def wait_health(domain, port):
     raise PanelError("小站未通过 TLS 1.3 / HTTP/2 / 域名证书检查，请查看 personal-site 服务日志")
 
 
+def _read_nodes_state(database):
+    if os.geteuid() == 0:
+        try:
+            user = pwd.getpwnam("personal-panel")
+            if database.stat().st_uid == user.pw_uid:
+                # Never open a personal-panel WAL database directly as root.
+                script = (
+                    "import sqlite3,sys; "
+                    "db=sqlite3.connect(sys.argv[1], timeout=10); "
+                    "row=db.execute('SELECT body FROM state WHERE id=1').fetchone(); "
+                    "print(row[0] if row else '{\"nodes\":[]}')"
+                )
+                result = subprocess.run(
+                    [sys.executable, "-c", script, str(database)],
+                    capture_output=True, text=True, timeout=10, check=True,
+                    user=user.pw_uid, group=user.pw_gid, extra_groups=[], umask=0o077,
+                )
+                return json.loads(result.stdout).get("nodes", [])
+        except (KeyError, OSError, subprocess.SubprocessError, ValueError):
+            pass
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT body FROM state WHERE id=1").fetchone()
+    return json.loads(row[0])["nodes"] if row else []
+
+
 def check_existing_nodes(values, domain, port):
     database = Path(values.get("PANEL_DATA_DIR", "/var/lib/personal-panel")) / "panel.sqlite3"
     if not database.exists():
         return
-    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
-        row = db.execute("SELECT body FROM state WHERE id=1").fetchone()
-    for node in json.loads(row[0])["nodes"] if row else []:
+    for node in _read_nodes_state(database):
         if not node["enabled"]:
             continue
         if node["port"] == port or (node["protocol"] == "vless-reality" and node["dest"] == domain and node["dest_port"] != port):

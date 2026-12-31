@@ -1,5 +1,11 @@
 #!/bin/bash
 set -euo pipefail
-chmod 640 /var/lib/personal-panel-tls/key.pem /var/lib/personal-panel-tls/fullchain.pem
-# The root-owned path unit validates the pair before reloading either service.
-printf '%s\n' "$(date +%s%N)" > /var/lib/personal-panel-tls/reload.trigger
+tls=/var/lib/personal-panel-tls
+if [[ -f "$tls/.key.pem.new" && -f "$tls/.fullchain.pem.new" ]]; then
+  chmod 640 "$tls/.key.pem.new" "$tls/.fullchain.pem.new"
+  mv -f "$tls/.key.pem.new" "$tls/key.pem"
+  mv -f "$tls/.fullchain.pem.new" "$tls/fullchain.pem"
+fi
+chmod 640 "$tls/key.pem" "$tls/fullchain.pem"
+# The root-owned path unit validates the pair before reloading services.
+printf '%s\n' "$(date +%s%N)" > "$tls/reload.trigger"

@@ -9,22 +9,40 @@ export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 [[ -d /run/systemd/system ]] || { echo '需要运行 systemd 的 Debian / Ubuntu 服务器'; exit 1; }
 command -v apt-get >/dev/null || { echo '目前仅支持 Debian / Ubuntu'; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-echo '正在安装面板依赖。如系统正在更新，将等待 dpkg 锁释放，最多 10 分钟。'
+echo '正在更新软件源并安装面板依赖。如系统正在更新，将等待 dpkg 锁释放，最多 10 分钟。'
+apt-get -o DPkg::Lock::Timeout=600 update
 apt-get -o DPkg::Lock::Timeout=600 install -y ca-certificates curl python3 python3-venv openssl
 python3 -c 'import sys; assert sys.version_info >= (3, 10), "需要 Python 3.10+，建议 Ubuntu 22.04+ / Debian 12+"'
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+curl_opts=(--fail --location --silent --show-error --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2)
 # Never auto-trust a sibling directory beside an installer downloaded into /tmp.
 # Always resolve the requested GitHub ref once and fetch that immutable snapshot.
 ref=${PANEL_SOURCE_REF:-main}
 [[ "$ref" == main || "$ref" =~ ^[a-f0-9]{40}$ ]] || { echo 'PANEL_SOURCE_REF 仅接受 main 或完整提交 SHA'; exit 1; }
-curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-  "https://api.github.com/repos/zbklk/x-ui/commits/$ref" -o "$work/commit.json"
-source_commit=$(python3 -c 'import json,sys,re; s=json.load(open(sys.argv[1]))["sha"]; assert re.fullmatch("[a-f0-9]{40}",s); print(s)' "$work/commit.json")
-curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-  "https://github.com/zbklk/x-ui/archive/$source_commit.tar.gz" -o "$work/source.tar.gz"
+if [[ "$ref" =~ ^[a-f0-9]{40}$ ]]; then
+  source_commit="$ref"
+else
+  # Prefer Git Smart HTTP ref discovery to avoid anonymous GitHub API 60/hr rate limits.
+  if curl "${curl_opts[@]}" "https://github.com/zbklk/x-ui.git/info/refs?service=git-upload-pack" -o "$work/refs.txt" 2>/dev/null; then
+    source_commit=$(python3 - "$work/refs.txt" <<'PY' || true
+import re, sys
+data = open(sys.argv[1], "rb").read().decode("latin1")
+m = re.search(r"([a-f0-9]{40})\s+refs/heads/main\b", data)
+if m:
+    print(m.group(1))
+PY
+    )
+  else
+    source_commit=""
+  fi
+  if [[ ! "$source_commit" =~ ^[a-f0-9]{40}$ ]]; then
+    curl "${curl_opts[@]}" "https://api.github.com/repos/zbklk/x-ui/commits/$ref" -o "$work/commit.json"
+    source_commit=$(python3 -c 'import json,sys,re; s=json.load(open(sys.argv[1]))["sha"]; assert re.fullmatch("[a-f0-9]{40}",s); print(s)' "$work/commit.json")
+  fi
+fi
+curl "${curl_opts[@]}" "https://github.com/zbklk/x-ui/archive/$source_commit.tar.gz" -o "$work/source.tar.gz"
 mkdir "$work/source"
 tar --extract --gzip --file "$work/source.tar.gz" --directory "$work/source" --strip-components=1
 source_dir="$work/source/personal-panel"
@@ -102,7 +120,7 @@ recover_install() {
   install_error=$?
   if [[ "$panel_was_active" == 1 ]]; then
     systemctl restart personal-panel.service 2>/dev/null || true
-    systemctl start personal-panel-maintain.timer 2>/dev/null || true
+    systemctl start personal-panel-maintain.service 2>/dev/null || true
   fi
   printf '%s\n' '安装未完成，已尝试恢复原面板与维护任务；请根据上方错误检查。'
   return "$install_error"
@@ -111,22 +129,35 @@ trap recover_install ERR
 systemctl stop personal-panel.service personal-panel-maintain.timer personal-panel-maintain.service 2>/dev/null || true
 if [[ -f /var/lib/personal-panel/panel.sqlite3 ]]; then
   install -d -m 700 /var/backups/personal-panel
-  python3 - <<'PY'
-import sqlite3,time
+  # Run SQLite backup as personal-panel so root never touches WAL/SHM files.
+  staging_backup="/var/lib/personal-panel/.before-install.sqlite3"
+  rm -f "$staging_backup"
+  runuser -u personal-panel -- python3 - "$staging_backup" <<'PY'
+import sqlite3, sys
 from pathlib import Path
-folder=Path('/var/backups/personal-panel')
-target=folder/('before-install-'+time.strftime('%Y%m%d-%H%M%S')+'.sqlite3')
+target = Path(sys.argv[1])
 with sqlite3.connect('/var/lib/personal-panel/panel.sqlite3') as src, sqlite3.connect(target) as dst:
     src.backup(dst)
 target.chmod(0o600)
-for old in sorted(folder.glob('before-install-*.sqlite3'))[:-7]:
+PY
+  backup_file="/var/backups/personal-panel/before-install-$(date +%Y%m%d-%H%M%S).sqlite3"
+  mv -f "$staging_backup" "$backup_file"
+  chown root:root "$backup_file"
+  chmod 600 "$backup_file"
+  python3 - <<'PY'
+from pathlib import Path
+for old in sorted(Path('/var/backups/personal-panel').glob('before-install-*.sqlite3'))[:-7]:
     old.unlink()
 PY
 fi
-for file in app.py core.py singbox.py stats_rpc.py core_deploy.py access.py accounts.py ownsite.py site_server.py manage.py wsgi.py gunicorn.conf.py requirements.txt upstream.json singbox-source.json; do
-  install -m 644 "$source_dir/$file" "/opt/personal-panel/$file"
+# Cleanly sync application modules and asset directories while preserving venv, core and acme.
+find /opt/personal-panel -maxdepth 1 -type f \( -name '*.py' -o -name '*.json' -o -name 'requirements.txt' \) -delete
+for file in "$source_dir"/*.py "$source_dir"/*.json "$source_dir/requirements.txt"; do
+  [[ -f "$file" ]] || continue
+  install -m 644 "$file" "/opt/personal-panel/$(basename "$file")"
 done
 for directory in templates static deploy site; do
+  rm -rf "/opt/personal-panel/$directory"
   install -d -m 755 "/opt/personal-panel/$directory"
   cp -a "$source_dir/$directory/." "/opt/personal-panel/$directory/"
 done
@@ -153,26 +184,31 @@ fi
 
 /opt/personal-panel/venv/bin/python /opt/personal-panel/manage.py install-acme
 install -m 755 /opt/personal-panel/deploy/panelctl /usr/local/bin/panelctl
+# Migrate off legacy 15s systemd timer to lightweight resident maintain daemon.
+systemctl disable --now personal-panel-maintain.timer 2>/dev/null || true
+rm -f /etc/systemd/system/personal-panel-maintain.timer
 install -m 644 /opt/personal-panel/deploy/personal-*.service /opt/personal-panel/deploy/personal-*.timer /opt/personal-panel/deploy/personal-*.path /etc/systemd/system/
 systemctl daemon-reload
 # Validate all saved nodes before stopping Xray. Restore the original runtime if
 # sing-box fails to start or its per-user statistics API is unavailable.
 panelctl core migrate
-# The manager reads the root-only env file and passes it to the unprivileged job.
-systemctl start personal-panel-maintain.service
-systemctl enable --now personal-core.service personal-core.path personal-cert.path personal-panel-maintain.timer
-if [[ -t 0 ]]; then
-  has_admin=$(python3 -c 'import sqlite3; d=sqlite3.connect("/var/lib/personal-panel/panel.sqlite3");print(d.execute("SELECT count(*) FROM admin").fetchone()[0])')
-  if [[ "$has_admin" == 0 ]]; then
-    panelctl admin
-  fi
+# Run one initial reconciliation synchronously as personal-panel before enabling daemon.
+panelctl maintain
+systemctl enable --now personal-core.service personal-core.path personal-cert.path personal-panel-maintain.service
+has_admin=$(panelctl has-admin)
+if [[ -t 0 && "$has_admin" == 0 ]]; then
+  panelctl admin
+  has_admin=$(panelctl has-admin)
 fi
 # Apply secure policy to upgrades as well; keep nodes, accounting and TLS settings.
 # Public HTTP is never started, even temporarily during a legacy migration.
 panelctl access "$install_access" --port "$selected_port" --no-restart
 systemctl enable --now personal-panel.service
-systemctl is-active --quiet personal-panel.service personal-core.service
+systemctl is-active --quiet personal-panel.service personal-core.service personal-panel-maintain.service
 panelctl access check
+if [[ "${PANEL_SKIP_TUNE:-0}" != 1 ]]; then
+  panelctl tune || true
+fi
 # An existing owned site keeps its domain and certificate during upgrades.
 site_domain=${PANEL_SITE_DOMAIN:-$(python3 - <<'PY'
 from pathlib import Path
@@ -200,20 +236,27 @@ if [[ -n "$site_domain" ]]; then
 fi
 cat <<'MSG'
 
-Personal Panel 0.5.0 已安装，代理核心为 sing-box（支持 Hysteria2 / QUIC）。填入域名且证书配置成功时，请使用上方输出的 HTTPS 域名 + 管理端口登录。
+Personal Panel 0.6.0 已安装，代理核心为 sing-box（支持 REALITY / Hysteria2 / AnyTLS / TUIC v5 / SS2022）。
+填入域名且证书配置成功时，请使用上方输出的 HTTPS 域名 + 管理端口登录。
 仅在启用公网 HTTPS 管理时，才需要在云防火墙放行管理端口 TCP。
 旧 x-ui 未被修改；原有 Personal Panel 管理员、节点及数据已保留。
-登录后可在右上角「账户设置」修改用户名或密码。
+登录后可在右上角「账户设置」修改用户名、密码或启用两步验证（2FA）。
 首次创建账号或忘记密码时，在服务器运行 sudo panelctl admin
 
 查看访问地址：sudo panelctl access show
+启用随机隐蔽路径 + 严格域名校验：sudo panelctl access public --random-path --strict-host
 修改管理端口（HTTPS 公网模式）：sudo panelctl access public --port 54323
 使用 SSH 隧道模式：sudo panelctl access private
-证书与自动续签：sudo panelctl cert panel.example.com
+证书与泛域名自动续签：sudo panelctl cert example.com --wildcard --panel-https
 自有小站、HTTPS 面板与 REALITY 预设：sudo panelctl site www.example.com --panel-https
-面板也使用 HTTPS：sudo panelctl cert panel.example.com --panel-https
-查看状态：sudo panelctl status
+一键健康诊断：sudo panelctl doctor
+同步入站防火墙与 HY2 端口跳跃：sudo panelctl firewall sync
+内核 BBR / UDP 缓冲优化：sudo panelctl tune
+干净卸载（保留备份）：sudo panelctl uninstall
 MSG
+if [[ ! -t 0 && "$has_admin" == 0 ]]; then
+  printf '%s\n' '提示：当前为非交互模式（例如通过管道执行），未创建管理员账号。请立即运行 sudo panelctl admin 完成初始化。'
+fi
 if [[ "$install_access" == private ]]; then
   printf '%s\n' '当前使用私有模式，管理面板仅监听本机。请先在自己的电脑建立 SSH 隧道：'
   printf 'ssh -N -L %s:127.0.0.1:%s root@SERVER_IP\n' "$selected_port" "$selected_port"

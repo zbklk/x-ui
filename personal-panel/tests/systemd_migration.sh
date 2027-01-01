@@ -66,7 +66,9 @@ PY
 systemctl daemon-reload
 systemctl enable --now personal-xray.service personal-xray.path personal-site.service
 sleep 1
-systemctl is-active --quiet personal-xray.service personal-site.service
+systemctl is-active --quiet personal-xray.service
+systemctl is-active --quiet personal-site.service
+cp -p /etc/personal-panel/panel.env /etc/personal-panel/expected-before-migration.env
 # Force a real runtime start failure after candidate validation. Old service and
 # root-only environment must be restored, not merely left as backup files.
 install -d -m 755 /etc/systemd/system/personal-core.service.d
@@ -81,7 +83,7 @@ if /opt/personal-panel/venv/bin/python /opt/personal-panel/manage.py core migrat
   echo '迁移本应失败'; exit 1
 fi
 systemctl is-active --quiet personal-xray.service
-if rg -q '^PANEL_CORE_ENGINE=sing-box$' /etc/personal-panel/panel.env; then
+if ! cmp -s /etc/personal-panel/expected-before-migration.env /etc/personal-panel/panel.env; then
   echo '迁移失败后未恢复原访问文件'; exit 1
 fi
 rm /etc/systemd/system/personal-core.service.d/test-failure.conf
@@ -90,7 +92,9 @@ systemctl reset-failed personal-core.service
 /opt/personal-panel/venv/bin/python /opt/personal-panel/manage.py core migrate
 /opt/personal-panel/venv/bin/python /opt/personal-panel/manage.py maintain
 systemctl start personal-panel.service
-systemctl is-active --quiet personal-core.service personal-core.path personal-panel.service
+systemctl is-active --quiet personal-core.service
+systemctl is-active --quiet personal-core.path
+systemctl is-active --quiet personal-panel.service
 if systemctl is-active --quiet personal-xray.service; then
   echo '原 Xray 核心仍在运行'; exit 1
 fi

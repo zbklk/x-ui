@@ -237,7 +237,31 @@ if [[ "$*" == *" --renew "* ]]; then exit "${FAKE_RENEW_RESULT:-2}"; fi
                                 env={"PATH": os.environ["PATH"], "HOME": str(self.root)},
                                 timeout=20, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater((folder / "panel.example.com.key").stat().st_size, 0)
+        key = folder / "panel.example.com.key"
+        self.assertGreater(key.stat().st_size, 0)
+
+        # Exercise the real install-cert and reload hook with a short-lived
+        # local certificate. Never pass --issue or DNS credentials to this client.
+        tls = self.root / "tls"
+        tls.mkdir()
+        hook = self.root / "cert-deployed.sh"
+        hook.write_text((manage.ROOT / "deploy/cert-deployed.sh").read_text().replace(
+            "/var/lib/personal-panel-tls", str(tls)))
+        hook.chmod(0o755)
+        subprocess.run(["openssl", "req", "-x509", "-key", str(key), "-days", "1",
+                        "-subj", "/CN=panel.example.com", "-addext", "subjectAltName=DNS:panel.example.com",
+                        "-out", str(folder / "fullchain.cer")], check=True, capture_output=True)
+        install = shlex.split((self.root / "calls").read_text().splitlines()[1])
+        self.assertIn("--install-cert", install)
+        self.assertNotIn("--issue", install)
+        install[install.index("--reloadcmd") + 1] = str(hook)
+        result = subprocess.run(["sh", str(path), *install], timeout=20, capture_output=True, text=True,
+                                env={"PATH": os.environ["PATH"], "HOME": str(self.root)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((tls / "reload.trigger").exists())
+        self.assertTrue((tls / "key.pem").read_bytes() == key.read_bytes())
+        self.assertEqual((tls / "fullchain.pem").read_bytes(), (folder / "fullchain.cer").read_bytes())
+        self.assertEqual((tls / "key.pem").stat().st_mode & 0o777, 0o640)
 
 
 class AcmeServiceTests(unittest.TestCase):

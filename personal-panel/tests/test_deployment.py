@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -152,9 +151,9 @@ class AcmeRenewalTests(unittest.TestCase):
 set -e
 printf '%s\\n' "$*" >> "$FAKE_ROOT/calls"
 if [[ "$*" == *" --issue "* ]]; then
-  mkdir -p "$FAKE_ROOT/data/certs/panel.example.com_ecc"
-  echo "Le_Domain=panel.example.com" > "$FAKE_ROOT/data/certs/panel.example.com_ecc/panel.example.com.conf"
   [[ "${FAKE_ISSUE_FAIL:-0}" == 0 ]] || exit 42
+  mkdir -p "$FAKE_ROOT/data/certs/panel.example.com_ecc"
+  touch "$FAKE_ROOT/data/certs/panel.example.com_ecc/panel.example.com.conf"
 fi
 if [[ "$*" == *" --renew "* ]]; then exit "${FAKE_RENEW_RESULT:-2}"; fi
 ''')
@@ -171,8 +170,6 @@ if [[ "$*" == *" --renew "* ]]; then exit "${FAKE_RENEW_RESULT:-2}"; fi
         self.assertEqual(self.run_script().returncode, 0)
         calls = (self.root / 'calls').read_text()
         self.assertIn('--issue --dns dns_cf', calls)
-        self.assertIn('--keylength ec-384', calls)
-        self.assertNotIn('--force', calls)
         self.assertIn('--install-cert', calls)
         self.assertNotIn('dummy-token', calls)
         self.assertEqual(self.run_script().returncode, 0)
@@ -187,106 +184,6 @@ if [[ "$*" == *" --renew "* ]]; then exit "${FAKE_RENEW_RESULT:-2}"; fi
     def test_failed_initial_issue_does_not_mark_certificate_installed(self):
         self.assertEqual(self.run_script(FAKE_ISSUE_FAIL='1').returncode, 42)
         self.assertFalse((self.root / 'data/panel.example.com.installed').exists())
-        # The real ACME client writes .conf before DNS validation.
-        self.assertEqual(self.run_script().returncode, 0)
-        calls = (self.root / 'calls').read_text()
-        self.assertEqual(calls.count('--issue'), 2)
-        self.assertEqual(calls.count('--install-cert'), 1)
-
-    def test_standalone_uses_the_same_supported_key_and_no_dns_hook(self):
-        result = self.run_script(PANEL_ACME_MODE="standalone", CF_Token="", CF_Zone_ID="")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        issue = (self.root / 'calls').read_text().splitlines()[0]
-        self.assertIn("--issue --standalone -d panel.example.com --keylength ec-384", issue)
-        self.assertNotIn("--dns", issue)
-        self.assertNotIn("--force", issue)
-
-    def test_retry_after_successful_issue_only_installs_existing_pair(self):
-        cache = self.root / "data/certs/panel.example.com_ecc"
-        cache.mkdir(parents=True)
-        (cache / "panel.example.com.conf").write_text("Le_Domain=panel.example.com\n")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:secp384r1",
-                        "-nodes", "-days", "1", "-subj", "/CN=panel.example.com",
-                        "-keyout", str(cache / "panel.example.com.key"), "-out", str(cache / "fullchain.cer")],
-                       check=True, capture_output=True)
-        result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = (self.root / 'calls').read_text()
-        self.assertNotIn("--issue", calls)
-        self.assertEqual(calls.count("--install-cert"), 1)
-
-    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("ACME_TEST_SCRIPT"),
-                         "Set ACME_TEST_SCRIPT to a local copy of the pinned acme.sh for the offline key test")
-    def test_pinned_acme_accepts_our_keylength_without_contacting_a_ca(self):
-        # --create-domain-key shares --issue's key policy. No DNS, account
-        # registration or ACME orders are needed for this compatibility check.
-        self.assertEqual(self.run_script().returncode, 0)
-        args = shlex.split((self.root / "calls").read_text().splitlines()[0])
-        meta = json.loads((manage.ROOT / "upstream.json").read_text())["acme"]
-        pin = next(item for item in meta["files"] if item["path"] == "acme.sh")
-        local = os.environ.get("ACME_TEST_SCRIPT")
-        script = Path(local).read_bytes() if local else manage.download(
-            f"https://raw.githubusercontent.com/acmesh-official/acme.sh/{meta['commit']}/acme.sh", 2 * 1024 * 1024)
-        self.assertEqual(hashlib.sha256(script).hexdigest(), pin["sha256"])
-        path = self.root / "acme/acme.sh"
-        path.write_bytes(script)
-        folder = self.root / "data/certs/panel.example.com_ecc"
-        result = subprocess.run(["sh", str(path), *args[:args.index("--issue")],
-                                 "--create-domain-key", "-d", "panel.example.com",
-                                 "--keylength", args[args.index("--keylength") + 1]],
-                                env={"PATH": os.environ["PATH"], "HOME": str(self.root)},
-                                timeout=20, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        key = folder / "panel.example.com.key"
-        self.assertGreater(key.stat().st_size, 0)
-
-        # Exercise the real install-cert and reload hook with a short-lived
-        # local certificate. Never pass --issue or DNS credentials to this client.
-        tls = self.root / "tls"
-        tls.mkdir()
-        hook = self.root / "cert-deployed.sh"
-        hook.write_text((manage.ROOT / "deploy/cert-deployed.sh").read_text().replace(
-            "/var/lib/personal-panel-tls", str(tls)))
-        hook.chmod(0o755)
-        subprocess.run(["openssl", "req", "-x509", "-key", str(key), "-days", "1",
-                        "-subj", "/CN=panel.example.com", "-addext", "subjectAltName=DNS:panel.example.com",
-                        "-out", str(folder / "fullchain.cer")], check=True, capture_output=True)
-        install = shlex.split((self.root / "calls").read_text().splitlines()[1])
-        self.assertIn("--install-cert", install)
-        self.assertNotIn("--issue", install)
-        install[install.index("--reloadcmd") + 1] = str(hook)
-        result = subprocess.run(["sh", str(path), *install], timeout=20, capture_output=True, text=True,
-                                env={"PATH": os.environ["PATH"], "HOME": str(self.root)})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((tls / "reload.trigger").exists())
-        self.assertTrue((tls / "key.pem").read_bytes() == key.read_bytes())
-        self.assertEqual((tls / "fullchain.pem").read_bytes(), (folder / "fullchain.cer").read_bytes())
-        self.assertEqual((tls / "key.pem").stat().st_mode & 0o777, 0o640)
-
-
-class AcmeServiceTests(unittest.TestCase):
-    def test_systemctl_wait_exceeds_acme_unit_only_for_issuance(self):
-        with patch.object(manage.subprocess, "run") as run:
-            manage.service("start", "personal-acme.service")
-            self.assertGreater(run.call_args.kwargs["timeout"], 600)
-            manage.service("restart", "personal-panel.service")
-            self.assertEqual(run.call_args.kwargs["timeout"], 90)
-
-    def test_failed_issuance_reports_unit_and_safe_hint_only(self):
-        failure = subprocess.CalledProcessError(1, "systemctl", stderr="private-token")
-        with patch.object(manage, "service", side_effect=failure) as service, \
-                patch.object(manage.subprocess, "run", return_value=types.SimpleNamespace(
-                    stdout="--keylength ec-256 is no longer recommended, please use ec-384 instead.\nprivate-token")):
-            with self.assertRaisesRegex(PanelError, "ec-256") as error:
-                manage.start_acme()
-        self.assertIn("personal-acme.service", str(error.exception))
-        self.assertNotIn("private-token", str(error.exception))
-        service.assert_called_once_with("start", "personal-acme.service")
-
-    def test_timer_failure_is_distinct_from_issue_failure(self):
-        with patch.object(manage, "service", side_effect=[None, subprocess.CalledProcessError(1, "systemctl")]):
-            with self.assertRaisesRegex(PanelError, "personal-acme.timer"):
-                manage.start_acme()
 
 
 class SecurityDefaultTests(unittest.TestCase):

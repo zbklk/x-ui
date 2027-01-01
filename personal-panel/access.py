@@ -4,39 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import ipaddress
 import os
-import re
 from urllib.parse import urlsplit
 
 DEFAULT_HOSTS = ("localhost", "127.0.0.1", "[::1]")
-RESERVED_PREFIXES = ("/api", "/static", "/healthz", "/sub")
-
-
-def validate_base_path(value):
-    if not value or value == "/":
-        return ""
-    if not isinstance(value, str):
-        raise ValueError("PANEL_BASE_PATH must be a string")
-    cleaned = "/" + value.strip().strip("/")
-    if not re.fullmatch(r"/[A-Za-z0-9_-]{4,64}", cleaned) or cleaned in RESERVED_PREFIXES:
-        raise ValueError("PANEL_BASE_PATH must be 4–64 letters, digits, _ or - (not a reserved route)")
-    return cleaned
-
-
-def rate_limit_key(raw_address):
-    """Aggregate public IPv6 clients by /64 to prevent address rotation bypass."""
-    if not raw_address:
-        return "unknown"
-    try:
-        address = ipaddress.ip_address(raw_address)
-        if isinstance(address, ipaddress.IPv6Address):
-            if address.ipv4_mapped:
-                return str(address.ipv4_mapped)
-            if address.is_loopback:
-                return "::1"
-            return str(ipaddress.IPv6Network((address, 64), strict=False))
-        return str(address)
-    except ValueError:
-        return str(raw_address)[:64]
 
 
 @dataclass(frozen=True)
@@ -48,8 +18,6 @@ class AccessPolicy:
     tls: bool
     hosts: tuple
     networks: tuple
-    base_path: str = ""
-    strict_host: bool = False
 
     @classmethod
     def from_env(cls, env=None):
@@ -77,11 +45,7 @@ class AccessPolicy:
         if not networks:
             raise ValueError("PANEL_ALLOWED_CLIENTS cannot be empty")
         hosts = tuple(h.strip().lower().strip("[]") for h in env.get("PANEL_ALLOWED_HOSTS", ",".join(DEFAULT_HOSTS)).split(",") if h.strip())
-        base_path = validate_base_path(env.get("PANEL_BASE_PATH", ""))
-        strict_raw = env.get("PANEL_STRICT_HOST", "off")
-        if strict_raw not in ("on", "off"):
-            raise ValueError("PANEL_STRICT_HOST must be on or off")
-        return cls(mode, bind, address, port, tls == "on", hosts, networks, base_path, strict_raw == "on")
+        return cls(mode, bind, address, port, tls == "on", hosts, networks)
 
     def accepts_host(self, raw_host):
         try:
@@ -94,9 +58,9 @@ class AccessPolicy:
             hostname = hostname.lower()
             if hostname in self.hosts:
                 return True
-            if self.mode == "public" and not self.strict_host:
+            if self.mode == "public":
                 # Literal IP access works without discovering the machine's public
-                # address unless strict domain-only host checking is enabled.
+                # address. Arbitrary DNS names remain blocked against rebinding.
                 ipaddress.ip_address(hostname)
                 return True
         except (TypeError, ValueError):
@@ -123,5 +87,4 @@ def access_url(policy, public_address=""):
     address = address or "VPS_IP"
     if ":" in address and not address.startswith("["):
         address = "[" + address + "]"
-    suffix = f"{policy.base_path}/" if policy.base_path else "/"
-    return f"{'https' if policy.tls else 'http'}://{address}:{policy.port}{suffix}"
+    return f"{'https' if policy.tls else 'http'}://{address}:{policy.port}/"

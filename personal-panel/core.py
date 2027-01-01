@@ -18,35 +18,15 @@ import re
 import secrets
 import socket
 import sqlite3
-import ssl
 import subprocess
 import tempfile
 import time
 import uuid
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
-VERSION = "0.6.2"
-PROTOCOLS = (
-    "vless-reality",
-    "vless-ws-tls",
-    "vmess-ws-tls",
-    "trojan-tls",
-    "shadowsocks2022",
-    "hysteria2",
-    "anytls",
-    "tuic",
-)
-REALITY_FINGERPRINTS = ("chrome", "firefox", "safari", "ios", "android", "edge", "random", "randomized")
-BBR_PROFILES = ("", "conservative", "standard", "aggressive")
-TUIC_CONGESTION = ("bbr", "cubic", "new_reno")
-DEFAULT_SETTINGS = {
-    "public_address": "",
-    "ipv4_only": True,
-    "block_private": True,
-    "block_bittorrent": False,
-    "dns_server": "1.1.1.1",
-    "loglevel": "warning",
-}
+VERSION = "0.5.0"
+PROTOCOLS = ("vless-reality", "vless-ws-tls", "vmess-ws-tls", "trojan-tls", "shadowsocks2022", "hysteria2")
+DEFAULT_SETTINGS = {"public_address": "", "ipv4_only": True, "block_private": True, "loglevel": "warning"}
 PRIVATE_IPS = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
                "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4",
                "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"]
@@ -54,11 +34,6 @@ PRIVATE_IPS = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
 
 class PanelError(ValueError):
     pass
-
-
-def config_text(config):
-    """Use identical bytes for migrations, web edits and daemon comparisons."""
-    return json.dumps(config, indent=2)
 
 
 def atomic_write(path, data, mode=0o600):
@@ -129,100 +104,8 @@ def b64key(value, size=32):
     return value
 
 
-def clean_masquerade(value):
-    value = text(value, "伪装配置", 253, empty=True).strip()
-    if not value or value == "site":
-        return value
-    parsed = urlsplit(value)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
-        raise PanelError("Hysteria2 伪装仅支持留空、内置小站（site）或 http(s):// 目标网址")
-    host(parsed.hostname)
-    try:
-        port = parsed.port
-    except ValueError:
-        raise PanelError("Hysteria2 伪装地址端口无效") from None
-    if port is not None and not 1 <= port <= 65535:
-        raise PanelError("Hysteria2 伪装地址端口无效")
-    return value
-
-
-def clean_port_hopping(value, node_port):
-    value = text(value, "端口跳跃范围", 32, empty=True).strip()
-    if not value:
-        return ""
-    match = re.fullmatch(r"(\d{1,5})-(\d{1,5})", value)
-    if not match:
-        raise PanelError("端口跳跃范围格式应为 起始端口-结束端口，例如 30000-35000")
-    start, end = int(match[1]), int(match[2])
-    if not (1024 <= start < end <= 65535) or (end - start) > 20000:
-        raise PanelError("端口跳跃范围需在 1024–65535 之间，且跨度不超过 20000")
-    if start <= node_port <= end:
-        raise PanelError("端口跳跃范围不能包含入站自身监听端口")
-    return f"{start}-{end}"
-
-
-def clean_short_ids(value):
-    raw = text(value, "Short ID", 200)
-    parts = [item.strip() for item in raw.split(",") if item.strip()]
-    if not 1 <= len(parts) <= 8 or len(set(parts)) != len(parts):
-        raise PanelError("Short ID 需提供 1–8 个不重复的值（逗号分隔）")
-    for item in parts:
-        if not re.fullmatch(r"(?:[0-9a-f]{2}){1,8}", item):
-            raise PanelError("Short ID 需要 2–16 位偶数长度的小写十六进制")
-    return ",".join(parts)
-
-
-def clean_dns_server(value):
-    value = text(value, "DNS 服务器", 64, empty=True).strip().lower()
-    if not value:
-        return "1.1.1.1"
-    if value == "system":
-        return "system"
-    try:
-        return str(ipaddress.ip_address(value.strip("[]")))
-    except ValueError:
-        raise PanelError("DNS 服务器必须为有效 IP 地址（如 1.1.1.1 / 8.8.8.8）或 system") from None
-
-
-def parse_certificate(cert_path):
-    """Read certificate expiry and DNS SANs via OpenSSL CLI (no private CPython API)."""
-    path = Path(cert_path)
-    if not path.is_file():
-        raise FileNotFoundError(cert_path)
-    result = subprocess.run(
-        ["openssl", "x509", "-in", str(path), "-noout", "-enddate", "-ext", "subjectAltName"],
-        capture_output=True, text=True, timeout=5,
-    )
-    if result.returncode != 0:
-        raise ValueError("Invalid X.509 certificate")
-    not_after = None
-    for line in result.stdout.splitlines():
-        if line.startswith("notAfter="):
-            not_after = line.split("=", 1)[1].strip()
-            break
-    if not not_after:
-        raise ValueError("Certificate missing notAfter")
-    expires = ssl.cert_time_to_seconds(not_after)
-    names = list(dict.fromkeys(
-        m.group(1).strip()
-        for m in re.finditer(r"(?:^|[,\s])DNS:([^\s,]+)", result.stdout)
-    ))
-    return {"expires_at": expires, "notAfter": not_after, "names": names}
-
-
-def sni_matches_cert(sni, names):
-    target = sni.lower()
-    for raw in names:
-        candidate = raw.lower()
-        if target == candidate:
-            return True
-        if candidate.startswith("*.") and target.split(".", 1)[-1] == candidate[2:] and target.count(".") == candidate.count("."):
-            return True
-    return False
-
-
 def node_socket_types(protocol):
-    if protocol in ("hysteria2", "tuic"):
+    if protocol == "hysteria2":
         return (socket.SOCK_DGRAM,)
     if protocol == "shadowsocks2022":
         return (socket.SOCK_STREAM, socket.SOCK_DGRAM)
@@ -279,15 +162,9 @@ def clean_node(data, *, reserved_ports=None):
         n["dest_port"] = integer(data.get("dest_port", 443), "目标端口", 1, 65535)
         n["private_key"] = b64key(data.get("private_key", ""))
         n["public_key"] = b64key(data.get("public_key", ""))
-        n["short_id"] = clean_short_ids(data.get("short_id", ""))
-        fp = text(data.get("fingerprint", "chrome") or "chrome", "客户端指纹", 32).strip().lower()
-        if fp not in REALITY_FINGERPRINTS:
-            raise PanelError("不支持的 REALITY 客户端指纹")
-        n["fingerprint"] = fp
-        mtd = text(data.get("max_time_difference", ""), "最大时间差", 16, empty=True).strip()
-        if mtd and not re.fullmatch(r"[1-9][0-9]{0,2}[sm]", mtd):
-            raise PanelError("最大时间差格式应如 1m 或 30s")
-        n["max_time_difference"] = mtd
+        n["short_id"] = text(data.get("short_id", ""), "Short ID", 16)
+        if not re.fullmatch(r"(?:[0-9a-f]{2}){1,8}", n["short_id"]):
+            raise PanelError("Short ID 需要 2–16 位偶数长度的小写十六进制")
     elif protocol != "shadowsocks2022":
         n["sni"] = host(data.get("sni", ""))
     if "ws" in protocol:
@@ -300,23 +177,6 @@ def clean_node(data, *, reserved_ports=None):
         n["obfs_password"] = text(data.get("obfs_password", ""), "Salamander 混淆密码", 128, empty=True)
         if n["obfs_password"] and len(n["obfs_password"]) < 8:
             raise PanelError("Salamander 混淆密码至少 8 字符，留空则不启用")
-        n["up_mbps"] = integer(data.get("up_mbps", 0), "上行带宽 Mbps", 0, 100000)
-        n["down_mbps"] = integer(data.get("down_mbps", 0), "下行带宽 Mbps", 0, 100000)
-        n["ignore_client_bandwidth"] = boolean(data.get("ignore_client_bandwidth", False), "忽略客户端带宽")
-        if n["ignore_client_bandwidth"] and (n["up_mbps"] or n["down_mbps"]):
-            raise PanelError("忽略客户端带宽与固定上下行限速不能同时启用")
-        bbr_profile = text(data.get("bbr_profile", ""), "BBR 模式", 32, empty=True).strip().lower()
-        if bbr_profile not in BBR_PROFILES:
-            raise PanelError("不支持的 BBR 模式")
-        n["bbr_profile"] = bbr_profile
-        n["masquerade"] = clean_masquerade(data.get("masquerade", ""))
-        n["port_hopping"] = clean_port_hopping(data.get("port_hopping", ""), port)
-    if protocol == "tuic":
-        cc = text(data.get("congestion_control", "bbr") or "bbr", "拥塞控制", 16).strip().lower()
-        if cc not in TUIC_CONGESTION:
-            raise PanelError("TUIC 拥塞控制仅支持 bbr、cubic 或 new_reno")
-        n["congestion_control"] = cc
-        n["zero_rtt_handshake"] = boolean(data.get("zero_rtt_handshake", False), "0-RTT 握手")
     clients = data.get("clients", [])
     if not isinstance(clients, list) or not 1 <= len(clients) <= 200:
         raise PanelError("每个入站需要 1–200 个用户")
@@ -330,11 +190,9 @@ def clean_node(data, *, reserved_ports=None):
         elif protocol == "shadowsocks2022":
             password = b64key(password, 16)
         elif len(password) < 16:
-            labels = {"hysteria2": "Hysteria2", "anytls": "AnyTLS", "tuic": "TUIC"}
-            raise PanelError(f"{labels.get(protocol, 'Trojan')} 密码至少 16 字符")
-        if protocol in ("hysteria2", "anytls") and any(old["secret"] == password for old in n["clients"]):
-            label = "Hysteria2" if protocol == "hysteria2" else "AnyTLS"
-            raise PanelError(f"同一 {label} 入站的用户密码不能重复")
+            raise PanelError("Hysteria2 密码至少 16 字符" if protocol == "hysteria2" else "Trojan 密码至少 16 字符")
+        if protocol == "hysteria2" and any(old["secret"] == password for old in n["clients"]):
+            raise PanelError("同一 Hysteria2 入站的用户密码不能重复")
         n["clients"].append({"id": uid(c.get("id", str(uuid.uuid4()))),
                              "name": text(c.get("name", "用户"), "用户名称", 80), "secret": password,
                              "enabled": boolean(c.get("enabled", True), "用户启用状态"),
@@ -343,7 +201,7 @@ def clean_node(data, *, reserved_ports=None):
     return n
 
 
-def clean_state(data, stats_port=18387, reserved_ports=()):
+def clean_state(data, stats_port=18387):
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list) or len(data["nodes"]) > 100:
         raise PanelError("备份或状态格式不正确（最多 100 个入站）")
     raw = data.get("settings", {})
@@ -353,16 +211,13 @@ def clean_state(data, stats_port=18387, reserved_ports=()):
     settings["public_address"] = host(settings["public_address"], empty=True)
     boolean(settings["ipv4_only"], "IPv4 出站")
     boolean(settings["block_private"], "内网保护")
-    boolean(settings["block_bittorrent"], "屏蔽 BitTorrent")
-    settings["dns_server"] = clean_dns_server(settings["dns_server"])
     if settings["loglevel"] not in ("warning", "error", "info"):
         raise PanelError("日志等级不正确")
     nodes = [clean_node(n) for n in data["nodes"]]
-    blocked_ports = set(reserved_ports) | {stats_port}
     ids, ports, client_ids = set(), set(), set()
     for n in nodes:
-        if n["id"] in ids or n["port"] in ports or n["port"] in blocked_ports:
-            raise PanelError("入站 ID 或端口重复，或与管理/统计/自有小站端口冲突")
+        if n["id"] in ids or n["port"] in ports or n["port"] == stats_port:
+            raise PanelError("入站 ID 或端口重复，或与统计端口冲突")
         ids.add(n["id"])
         ports.add(n["port"])
         for c in n["clients"]:
@@ -391,8 +246,8 @@ def owned_site(environ=None):
 
 
 def xray_config(state, usage=None, now=None, stats_port=18387, tls_dir="/var/lib/personal-panel-tls"):
-    if any(n["protocol"] in ("hysteria2", "anytls", "tuic") for n in state["nodes"]):
-        raise PanelError("Hysteria2 / AnyTLS / TUIC 需要 sing-box 核心，请先运行最新版安装脚本")
+    if any(n["protocol"] == "hysteria2" for n in state["nodes"]):
+        raise PanelError("Hysteria2 需要 sing-box 核心，请先运行最新版安装脚本")
     usage, now = usage or {}, time.time() if now is None else now
     settings = state["settings"]
     site = owned_site()
@@ -448,8 +303,7 @@ def xray_config(state, usage=None, now=None, stats_port=18387, tls_dir="/var/lib
                 dest = "127.0.0.1"
             inbound["streamSettings"].update({"security": "reality", "realitySettings": {
                 "show": False, "target": f"{dest}:{n['dest_port']}", "xver": 0,
-                "serverNames": [n["sni"]], "privateKey": n["private_key"],
-                "shortIds": [s for s in n["short_id"].split(",") if s]}})
+                "serverNames": [n["sni"]], "privateKey": n["private_key"], "shortIds": [n["short_id"]]}})
         else:
             inbound["streamSettings"].update({"security": "tls", "tlsSettings": {
                 "minVersion": "1.2", "certificates": [{"certificateFile": tls_dir + "/fullchain.pem",
@@ -470,20 +324,7 @@ def share_link(n, c, default_address):
         params = {"sni": n["sni"]}
         if n.get("obfs_password"):
             params.update({"obfs": "salamander", "obfs-password": n["obfs_password"]})
-        if n.get("port_hopping"):
-            params["mport"] = n["port_hopping"]
         return f"hysteria2://{quote(c['secret'], safe='')}@{address}:{n['port']}/?{urlencode(params)}#{quote(label)}"
-    if n["protocol"] == "anytls":
-        params = {"sni": n["sni"]}
-        return f"anytls://{quote(c['secret'], safe='')}@{address}:{n['port']}/?{urlencode(params)}#{quote(label)}"
-    if n["protocol"] == "tuic":
-        params = {
-            "congestion_control": n.get("congestion_control") or "bbr",
-            "alpn": "h3",
-            "sni": n["sni"],
-            "udp_relay_mode": "native",
-        }
-        return f"tuic://{c['id']}:{quote(c['secret'], safe='')}@{address}:{n['port']}?{urlencode(params)}#{quote(label)}"
     if n["protocol"] == "shadowsocks2022":
         auth = base64.urlsafe_b64encode(f"2022-blake3-aes-128-gcm:{n['server_key']}:{c['secret']}".encode()).decode().rstrip("=")
         return f"ss://{auth}@{address}:{n['port']}#{quote(label)}"
@@ -498,61 +339,8 @@ def share_link(n, c, default_address):
     if "ws" in n["protocol"]:
         params.update({"path": n["path"], "host": n["sni"]})
     if n["protocol"] == "vless-reality":
-        first_sid = n["short_id"].split(",")[0]
-        params.update({
-            "security": "reality",
-            "flow": "xtls-rprx-vision",
-            "fp": n.get("fingerprint") or "chrome",
-            "pbk": n["public_key"],
-            "sid": first_sid,
-        })
+        params.update({"security": "reality", "flow": "xtls-rprx-vision", "fp": "chrome", "pbk": n["public_key"], "sid": n["short_id"]})
     return f"{n['protocol'].split('-')[0]}://{quote(c['secret'], safe='')}@{address}:{n['port']}?{urlencode(params)}#{quote(label)}"
-
-
-def system_metrics():
-    """Lightweight /proc + statvfs host summary; zero subprocesses."""
-    metrics = {}
-    try:
-        load1, load5, load15 = os.getloadavg()
-        metrics["load"] = [round(load1, 2), round(load5, 2), round(load15, 2)]
-        metrics["cpus"] = os.cpu_count() or 1
-    except OSError:
-        pass
-    try:
-        meminfo = {}
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            if ":" in line:
-                key, rest = line.split(":", 1)
-                parts = rest.split()
-                if parts:
-                    meminfo[key] = int(parts[0]) * 1024
-        total = meminfo.get("MemTotal", 0)
-        avail = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
-        if total > 0:
-            metrics["mem_total"] = total
-            metrics["mem_used"] = max(0, total - avail)
-    except (OSError, ValueError):
-        pass
-    try:
-        stat = os.statvfs("/")
-        metrics["disk_total"] = stat.f_blocks * stat.f_frsize
-        metrics["disk_used"] = (stat.f_blocks - stat.f_bavail) * stat.f_frsize
-    except OSError:
-        pass
-    try:
-        metrics["uptime"] = int(float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0]))
-    except (OSError, ValueError, IndexError):
-        pass
-    try:
-        metrics["tcp_cc"] = Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text(encoding="utf-8").strip()
-    except OSError:
-        pass
-    try:
-        metrics["rmem_max"] = int(Path("/proc/sys/net/core/rmem_max").read_text(encoding="utf-8").strip())
-        metrics["wmem_max"] = int(Path("/proc/sys/net/core/wmem_max").read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        pass
-    return metrics
 
 
 class Core:
@@ -569,7 +357,6 @@ class Core:
         self.tls_dir = str(tls_dir or os.environ.get("PANEL_TLS_DIR", "/var/lib/personal-panel-tls"))
         self.stats_port = int(stats_port or os.environ.get("PANEL_STATS_PORT", "18387"))
         self.test_mode = test_mode
-        self._version_cache = None
         for d in (self.data, self.config_dir):
             d.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db_path = self.data / "panel.sqlite3"
@@ -609,9 +396,7 @@ class Core:
 
     def state(self):
         with self.db() as db:
-            raw = json.loads(db.execute("SELECT body FROM state WHERE id=1").fetchone()[0])
-        raw["settings"] = dict(DEFAULT_SETTINGS, **raw.get("settings", {}))
-        return raw
+            return json.loads(db.execute("SELECT body FROM state WHERE id=1").fetchone()[0])
 
     def usage(self):
         with self.db() as db:
@@ -629,7 +414,7 @@ class Core:
         return xray_config(state, usage, stats_port=self.stats_port, tls_dir=self.tls_dir)
 
     def validate_config(self, config):
-        content = config_text(config)
+        content = json.dumps(config, indent=2)
         if self.test_mode:
             return content
         fd, path = tempfile.mkstemp(prefix="validate-", suffix=".json", dir=self.config_dir)
@@ -647,11 +432,11 @@ class Core:
         finally:
             os.unlink(path)
 
-    def apply(self, transform, action="更新配置", imported_usage=None, reserved_ports=()):
+    def apply(self, transform, action="更新配置", imported_usage=None):
         with self.lock():
             self.collect_stats()
             current = self.state()
-            state = clean_state(transform(copy.deepcopy(current)), self.stats_port, reserved_ports=reserved_ports)
+            state = clean_state(transform(copy.deepcopy(current)), self.stats_port)
             usage = self.usage() if imported_usage is None else imported_usage
             if not self.test_mode:
                 self.check_materials(state, usage)
@@ -665,22 +450,12 @@ class Core:
                 if imported_usage is not None:
                     db.execute("DELETE FROM usage")
                     db.executemany("INSERT INTO usage VALUES(?,?,?)", [(k, v["up"], v["down"]) for k, v in usage.items()])
-                else:
-                    # Prune orphan traffic rows for deleted clients/inbounds so
-                    # dashboard totals and backups stay accurate over time.
-                    valid_ids = {c["id"] for n in state["nodes"] for c in n["clients"]}
-                    for row in db.execute("SELECT client_id FROM usage").fetchall():
-                        if row["client_id"] not in valid_ids:
-                            db.execute("DELETE FROM usage WHERE client_id=?", (row["client_id"],))
-                    for row in db.execute("SELECT name FROM counters").fetchall():
-                        m = re.fullmatch(r"user>>>([0-9a-f-]{36})@personal-panel>>>traffic>>>(?:uplink|downlink)", row["name"])
-                        if m and m[1] not in valid_ids:
-                            db.execute("DELETE FROM counters WHERE name=?", (row["name"],))
             self.write_config(content)
             self.audit(action)
         return state
 
     def check_materials(self, state, usage):
+        import ssl
         certificate = None
         for n in state["nodes"]:
             if not n["enabled"] or not any(active_client(c, usage, time.time()) for c in n["clients"]):
@@ -700,14 +475,16 @@ class Core:
             elif n["protocol"] != "shadowsocks2022":
                 try:
                     if certificate is None:
-                        certificate = parse_certificate(self.tls_dir + "/fullchain.pem")
-                    if not sni_matches_cert(n["sni"], certificate["names"]):
+                        certificate = ssl._ssl._test_decode_cert(self.tls_dir + "/fullchain.pem")
+                    matches = [v.lower() for k, v in certificate.get("subjectAltName", []) if k == "DNS"]
+                    sni = n["sni"].lower()
+                    if not any(sni == v or (v.startswith("*.") and sni.split(".", 1)[-1] == v[2:] and sni.count(".") == v.count(".")) for v in matches):
                         raise PanelError("TLS 入站 SNI 未被当前证书覆盖")
-                    if certificate["expires_at"] <= time.time():
+                    if ssl.cert_time_to_seconds(certificate["notAfter"]) <= time.time():
                         raise PanelError("TLS 证书已过期，请先续签")
                 except PanelError:
                     raise
-                except (OSError, ValueError, ssl.SSLError, subprocess.SubprocessError):
+                except (OSError, ValueError, ssl.SSLError):
                     raise PanelError("请先通过 panelctl cert 配置可用的 TLS 证书") from None
 
     def check_new_ports(self, current, state, usage):
@@ -741,10 +518,10 @@ class Core:
         with self.lock():
             return {"format": "personal-panel-v1", "created_at": int(time.time()), "state": self.state(), "usage": self.usage()}
 
-    def restore(self, data, reserved_ports=()):
+    def restore(self, data):
         if not isinstance(data, dict) or data.get("format") != "personal-panel-v1":
             raise PanelError("只支持 Personal Panel v1 JSON 备份，不能导入旧 x-ui 数据库")
-        state = clean_state(data.get("state"), self.stats_port, reserved_ports=reserved_ports)
+        state = clean_state(data.get("state"), self.stats_port)
         raw = data.get("usage", {})
         if not isinstance(raw, dict) or len(raw) > 20000:
             raise PanelError("流量备份格式不正确")
@@ -754,7 +531,7 @@ class Core:
                 raise PanelError("流量备份格式不正确")
             usage[uid(k)] = {"up": integer(v.get("up", 0), "上传量", 0, 10**18),
                              "down": integer(v.get("down", 0), "下载量", 0, 10**18)}
-        return self.apply(lambda _: state, "恢复备份", imported_usage=usage, reserved_ports=reserved_ports)
+        return self.apply(lambda _: state, "恢复备份", imported_usage=usage)
 
     def keypair(self):
         try:
@@ -808,7 +585,7 @@ class Core:
         with self.lock():
             self.collect_stats()
             config = self.compile(self.state(), self.usage())
-            content = config_text(config)
+            content = json.dumps(config, indent=2)
             path = self.config_dir / "config.json"
             if not path.exists() or path.read_text() != content:
                 self.write_config(self.validate_config(config))
@@ -824,65 +601,23 @@ class Core:
                 for stale in sorted(backups.glob("????-??-??.json"))[:-7]:
                     stale.unlink()
 
-    def _binary_version(self):
-        try:
-            st = os.stat(self.binary)
-            cache_key = (self.binary, st.st_mtime_ns, st.st_size)
-            if self._version_cache and self._version_cache[0] == cache_key:
-                return self._version_cache[1]
-            out = subprocess.run([self.binary, "version"], capture_output=True, text=True, timeout=3).stdout.splitlines()[0]
-            self._version_cache = (cache_key, out)
-            return out
-        except (OSError, IndexError, subprocess.TimeoutExpired):
-            return "未安装"
-
-    def recent_logs(self, lines=60):
-        """Return recent redacted core logs if readable by the current user."""
-        lines = max(1, min(int(lines), 200))
-        try:
-            result = subprocess.run(
-                ["journalctl", "-u", self.service, "-n", str(lines), "--no-pager", "-o", "short-iso"],
-                capture_output=True, text=True, timeout=3,
-            )
-            if result.returncode != 0:
-                return {"available": False, "lines": [], "note": "当前无权读取系统日志，请在服务器运行 sudo journalctl -u personal-core.service -n 60"}
-            raw_lines = [line for line in result.stdout.splitlines() if line.strip()]
-        except (OSError, subprocess.TimeoutExpired):
-            return {"available": False, "lines": [], "note": "无法调用 journalctl，请在服务器查看服务日志"}
-        secrets_to_mask = set()
-        for n in self.state()["nodes"]:
-            for key in ("private_key", "server_key", "obfs_password"):
-                if n.get(key):
-                    secrets_to_mask.add(n[key])
-            for c in n["clients"]:
-                if c.get("secret"):
-                    secrets_to_mask.add(c["secret"])
-        redacted = []
-        for line in raw_lines:
-            for item in secrets_to_mask:
-                if item and item in line:
-                    line = line.replace(item, "[REDACTED]")
-            redacted.append(line)
-        if not redacted:
-            return {"available": True, "lines": [], "note": "暂无日志（部分系统需将 personal-panel 加入 systemd-journal 组或在服务器使用 sudo journalctl 查看）"}
-        return {"available": True, "lines": redacted, "note": ""}
-
     def status(self):
-        version = self._binary_version()
         try:
-            running = subprocess.run(["systemctl", "is-active", self.service], capture_output=True, text=True, timeout=3).stdout.strip() or "unknown"
-        except (OSError, subprocess.TimeoutExpired):
-            running = "unknown"
+            version = subprocess.run([self.binary, "version"], capture_output=True, text=True, timeout=3).stdout.splitlines()[0]
+            running = subprocess.run(["systemctl", "is-active", self.service], capture_output=True, text=True, timeout=3).stdout.strip()
+        except (OSError, IndexError, subprocess.TimeoutExpired):
+            version, running = "未安装", "unknown"
         with self.db() as db:
-            meta = {r["key"]: r["value"] for r in db.execute("SELECT * FROM meta WHERE key IN ('stats_success', 'stats_error')")}
+            meta = {r["key"]: r["value"] for r in db.execute("SELECT * FROM meta")}
             audit = [dict(r) for r in db.execute("SELECT at,action FROM audit ORDER BY id DESC LIMIT 10")]
         cert = {"present": False}
         try:
-            parsed = parse_certificate(self.tls_dir + "/fullchain.pem")
-            expires = parsed["expires_at"]
+            import ssl
+            parsed = ssl._ssl._test_decode_cert(self.tls_dir + "/fullchain.pem")
+            expires = ssl.cert_time_to_seconds(parsed["notAfter"])
             cert = {"present": True, "expires_at": expires, "days_left": int((expires - time.time()) / 86400),
-                    "names": parsed["names"]}
-        except (OSError, ValueError, ssl.SSLError, subprocess.SubprocessError):
+                    "names": [v for k, v in parsed.get("subjectAltName", []) if k == "DNS"]}
+        except (OSError, ValueError, ssl.SSLError):
             pass
         return {"version": VERSION, "core": version, "core_status": running, "core_engine": self.engine,
-                "stats": meta, "certificate": cert, "site": owned_site(), "system": system_metrics(), "audit": audit}
+                "stats": meta, "certificate": cert, "site": owned_site(), "audit": audit}

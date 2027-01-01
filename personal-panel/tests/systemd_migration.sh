@@ -8,7 +8,7 @@ xray_test=$1
 python_test=$2
 legacy_singbox=$3
 cleanup() {
-  systemctl disable --now personal-panel-maintain.service personal-panel.service personal-core.service personal-core.path personal-xray.service personal-xray.path personal-site.service 2>/dev/null || true
+  systemctl disable --now personal-panel.service personal-core.service personal-core.path personal-xray.service personal-xray.path personal-site.service 2>/dev/null || true
 }
 trap cleanup EXIT
 groupadd --system personal-panel
@@ -66,9 +66,7 @@ PY
 systemctl daemon-reload
 systemctl enable --now personal-xray.service personal-xray.path personal-site.service
 sleep 1
-systemctl is-active --quiet personal-xray.service
-systemctl is-active --quiet personal-site.service
-cp -p /etc/personal-panel/panel.env /etc/personal-panel/expected-before-migration.env
+systemctl is-active --quiet personal-xray.service personal-site.service
 # Force a real runtime start failure after candidate validation. Old service and
 # root-only environment must be restored, not merely left as backup files.
 install -d -m 755 /etc/systemd/system/personal-core.service.d
@@ -83,21 +81,16 @@ if /opt/personal-panel/venv/bin/python /opt/personal-panel/manage.py core migrat
   echo '迁移本应失败'; exit 1
 fi
 systemctl is-active --quiet personal-xray.service
-if ! cmp -s /etc/personal-panel/expected-before-migration.env /etc/personal-panel/panel.env; then
+if rg -q '^PANEL_CORE_ENGINE=sing-box$' /etc/personal-panel/panel.env; then
   echo '迁移失败后未恢复原访问文件'; exit 1
 fi
 rm /etc/systemd/system/personal-core.service.d/test-failure.conf
 systemctl daemon-reload
 systemctl reset-failed personal-core.service
 /opt/personal-panel/venv/bin/python /opt/personal-panel/manage.py core migrate
-initial_core_pid=$(systemctl show personal-core.service --property=MainPID --value)
 /opt/personal-panel/venv/bin/python /opt/personal-panel/manage.py maintain
-[[ ! -e /var/lib/personal-core/reload.trigger ]] || { echo '首次维护不应重载未修改的核心配置'; exit 1; }
-[[ $(systemctl show personal-core.service --property=MainPID --value) == "$initial_core_pid" ]]
 systemctl start personal-panel.service
-systemctl is-active --quiet personal-core.service
-systemctl is-active --quiet personal-core.path
-systemctl is-active --quiet personal-panel.service
+systemctl is-active --quiet personal-core.service personal-core.path personal-panel.service
 if systemctl is-active --quiet personal-xray.service; then
   echo '原 Xray 核心仍在运行'; exit 1
 fi
@@ -240,27 +233,4 @@ assert json.loads(after[0][0][0])['nodes'][:-1]==json.loads(before[0][0][0])['no
 assert after[1:]==before[1:]
 conn.close()
 print('Existing sing-box QUIC upgrade, real failed-start rollback and managed Hysteria2 activation preserved old nodes, usage and administrator')
-PY
-
-# Reproduce a worker started before the first site was provisioned. Use the
-# local certificate and real systemd services without contacting an ACME CA.
-SSL_CERT_FILE=/var/lib/personal-panel-tls/fullchain.pem venv/bin/python - <<'PY'
-import argparse
-from pathlib import Path
-from unittest.mock import patch
-import manage, ownsite
-unit = 'personal-panel-maintain.service'
-def worker_site():
-    pid = manage.service('show', unit, '--property=MainPID', '--value').stdout.strip()
-    assert int(pid) > 0
-    env = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
-    return {v for v in env if v.startswith(b'PANEL_SITE_')}
-lines = manage.PANEL_ENV.read_text().splitlines(keepends=True)
-manage.atomic_write(manage.PANEL_ENV, ''.join(line for line in lines if not line.startswith('PANEL_SITE_')))
-manage.service('start', unit)
-assert not worker_site()
-with patch.object(manage, 'certificate'), patch.object(manage, 'open_management_firewall', return_value='test'):
-    ownsite.setup(argparse.Namespace(domain='example.com', port=25443, panel_https=True), manage)
-assert worker_site() == {b'PANEL_SITE_DOMAIN=example.com', b'PANEL_SITE_PORT=25443'}
-print('Active maintenance worker picked up the owned site domain and port')
 PY

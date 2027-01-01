@@ -1,5 +1,5 @@
 [Unit]
-Description=Personal Panel certificate issuance and renewal
+Description=Personal Panel isolated Cloudflare DNS certificate renewal
 Wants=network-online.target
 After=network-online.target
 
@@ -17,5 +17,4 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/var/lib/personal-acme /var/lib/personal-panel-tls
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=

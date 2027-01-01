@@ -3,14 +3,11 @@ import argparse
 import errno
 import ipaddress
 import json
-import os
 from pathlib import Path
-import pwd
 import socket
 import ssl
 import sqlite3
 import subprocess
-import sys
 import time
 
 import h2.config
@@ -108,36 +105,13 @@ def wait_health(domain, port):
     raise PanelError("小站未通过 TLS 1.3 / HTTP/2 / 域名证书检查，请查看 personal-site 服务日志")
 
 
-def _read_nodes_state(database):
-    if os.geteuid() == 0:
-        try:
-            user = pwd.getpwnam("personal-panel")
-            if database.stat().st_uid == user.pw_uid:
-                # Never open a personal-panel WAL database directly as root.
-                script = (
-                    "import sqlite3,sys; "
-                    "db=sqlite3.connect(sys.argv[1], timeout=10); "
-                    "row=db.execute('SELECT body FROM state WHERE id=1').fetchone(); "
-                    "print(row[0] if row else '{\"nodes\":[]}')"
-                )
-                result = subprocess.run(
-                    [sys.executable, "-c", script, str(database)],
-                    capture_output=True, text=True, timeout=10, check=True,
-                    user=user.pw_uid, group=user.pw_gid, extra_groups=[], umask=0o077,
-                )
-                return json.loads(result.stdout).get("nodes", [])
-        except (KeyError, OSError, subprocess.SubprocessError, ValueError):
-            pass
-    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
-        row = db.execute("SELECT body FROM state WHERE id=1").fetchone()
-    return json.loads(row[0])["nodes"] if row else []
-
-
 def check_existing_nodes(values, domain, port):
     database = Path(values.get("PANEL_DATA_DIR", "/var/lib/personal-panel")) / "panel.sqlite3"
     if not database.exists():
         return
-    for node in _read_nodes_state(database):
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT body FROM state WHERE id=1").fetchone()
+    for node in json.loads(row[0])["nodes"] if row else []:
         if not node["enabled"]:
             continue
         if node["port"] == port or (node["protocol"] == "vless-reality" and node["dest"] == domain and node["dest_port"] != port):
@@ -164,8 +138,6 @@ def setup(args, ops):
         raise PanelError("小站目前使用安装器管理的标准证书目录")
     # DNS-01 doesn't need port 80. Credentials remain exclusive to the ACME job.
     ops.certificate(argparse.Namespace(domain=domain, panel_https=False, replace_token=False))
-    refresh_maintainer = False
-    maintainer = "personal-panel-maintain.service"
     try:
         ops.atomic_write(SITE_ENV, f"PANEL_SITE_DOMAIN={domain}\nPANEL_SITE_PORT={port}\nPANEL_TLS_DIR={tls_dir}\n", 0o600)
         ops.service("enable", "personal-site.service")
@@ -177,11 +149,6 @@ def setup(args, ops):
         hosts = values.get("PANEL_ALLOWED_HOSTS", "").split(",")
         values["PANEL_ALLOWED_HOSTS"] = ",".join(dict.fromkeys(h for h in hosts + [domain] if h))
         ops.atomic_write(ops.PANEL_ENV, "".join(f"{k}={v}\n" for k, v in values.items()), 0o600)
-        # Both processes compile the core config. A resident worker with the old
-        # EnvironmentFile would undo the owned site's loopback mapping every 15s.
-        refresh_maintainer = ops.service("is-active", "--quiet", maintainer, check=False).returncode == 0
-        if refresh_maintainer:
-            ops.service("restart", maintainer)
         ops.service("restart", "personal-panel.service")
         ops.panel_health(ops.AccessPolicy.from_env(values))
     except (OSError, PanelError, subprocess.SubprocessError):
@@ -195,8 +162,6 @@ def setup(args, ops):
                 ops.service("restart", "personal-site.service", check=False)
             else:
                 ops.service("stop", "personal-site.service", check=False)
-        if refresh_maintainer:
-            ops.service("restart", maintainer, check=False)
         ops.service("restart", "personal-panel.service", check=False)
         raise PanelError("小站设置未完成，已恢复原面板与小站设置；已签发的证书保留，可修复后重试") from None
     print(ops.open_management_firewall(port))

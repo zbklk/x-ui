@@ -1,56 +1,44 @@
 {
   "xray": {
-    "tag_name": "v26.10.31",
+    "tag_name": "v26.10.29",
     "assets": [
       {
         "name": "Xray-linux-64.zip",
-        "browser_download_url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-64.zip",
-        "digest": "sha256:e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
+        "browser_download_url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.29/Xray-linux-64.zip",
+        "digest": "sha256:8a5f3e6a1057e4bd0f8a7c57c9d91204b4be0b74222a6e210d070603101163c2"
       },
       {
         "name": "Xray-linux-arm64-v8a.zip",
-        "browser_download_url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm64-v8a.zip",
-        "digest": "sha256:1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d"
+        "browser_download_url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.29/Xray-linux-arm64-v8a.zip",
+        "digest": "sha256:afe01f19045b05237420328028ee1ee2e1edd2100eb41a8cbbf50e683b0a6e58"
       }
     ]
   },
   "singbox": {
-    "tag_name": "personal-sing-box-v1.14.13-1",
+    "tag_name": "personal-sing-box-v1.14.4-2",
     "assets": [
       {
-        "name": "personal-sing-box-1.14.13-linux-amd64.tar.gz",
-        "browser_download_url": "https://github.com/zbklk/x-ui/releases/download/personal-sing-box-v1.14.13-1/personal-sing-box-1.14.13-linux-amd64.tar.gz",
-        "digest": "sha256:4ca79716530488f79ede221816d8f0185faa440e4a256872942a6382d3e84cbb"
+        "name": "personal-sing-box-1.14.4-linux-amd64.tar.gz",
+        "browser_download_url": "https://github.com/zbklk/x-ui/releases/download/personal-sing-box-v1.14.4-2/personal-sing-box-1.14.4-linux-amd64.tar.gz",
+        "digest": "sha256:15086bc1dc507270a665c45bd26b60a480f0fee358aa82bdc440b96a41f60d6f"
       },
       {
-        "name": "personal-sing-box-1.14.13-linux-arm64.tar.gz",
-        "browser_download_url": "https://github.com/zbklk/x-ui/releases/download/personal-sing-box-v1.14.13-1/personal-sing-box-1.14.13-linux-arm64.tar.gz",
-        "digest": "sha256:81983e07472265a88890acf2900d30a5648423f07520d818668a660aaba3819a"
+        "name": "personal-sing-box-1.14.4-linux-arm64.tar.gz",
+        "browser_download_url": "https://github.com/zbklk/x-ui/releases/download/personal-sing-box-v1.14.4-2/personal-sing-box-1.14.4-linux-arm64.tar.gz",
+        "digest": "sha256:ac95cf62a7b52536d10fb9ea9b0b3e90805186cc26c9731769cfdde4a6e1a2e4"
       }
     ]
   },
   "acme": {
-    "commit": "f5e0d74f8472e1088ee9c9b116da1e1ef609fe75",
+    "commit": "37d064f7b580055d3f2ddf9a9c960f754f3694d6",
     "files": [
       {
         "path": "acme.sh",
-        "sha256": "c4fc4833ef922a43c2a639ec93c052a22daeef9e9fe37854159f631b4ef65f83"
+        "sha256": "fa4842619ddf50f774d79092ae06887a2107c660757283b763bef834dfc150ff"
       },
       {
         "path": "dnsapi/dns_cf.sh",
         "sha256": "a908b175d0347c2a5d76d631e509318cb73d1e552fdedb27fd5e83a4354b5dcc"
-      },
-      {
-        "path": "dnsapi/dns_dp.sh",
-        "sha256": "a4b5b70c81235a033c6892359b09000097b88a0792b7029d14653a5494d282de"
-      },
-      {
-        "path": "dnsapi/dns_ali.sh",
-        "sha256": "6cfcca209d54747dc7b48fea9aa4a2c04a6017c4464f8f23a077e3eaa187c427"
-      },
-      {
-        "path": "dnsapi/dns_porkbun.sh",
-        "sha256": "f3f538e3ee70d1faf1922af3df038f2d0f8e027e366aceebf8e89ac7a49347ca"
       }
     ]
   }

@@ -2,10 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="panel-base" content="{{ base_path }}">
   <title>Personal Panel · 私人节点管理</title>
-  <link rel="stylesheet" href="{{ base_path }}/static/panel.css">
-  <script src="{{ base_path }}/static/panel.js" defer></script>
+  <link rel="stylesheet" href="/static/panel.css">
+  <script src="/static/panel.js" defer></script>
 </head>
 <body>
 <div id="toast" role="status" hidden></div>
@@ -15,10 +14,9 @@
     <h1>你的节点，自己掌控。</h1><p class="muted">登录私人管理空间</p>
     <label>用户名<input name="username" autocomplete="username" required maxlength="80"></label>
     <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
-    <label id="totp-wrap" hidden>动态验证码（2FA）<input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入 6 位动态验证码"></label>
     <button type="submit" class="primary">登录面板 <span>→</span></button>
     <p id="login-error" class="error" role="alert"></p>
-    <p class="fine">使用管理员账号与密码登录。首次账号在服务器运行 <code>panelctl admin</code> 创建；可配置 HTTPS、隐蔽路径与两步验证保护管理入口。</p>
+    <p class="fine">使用管理员账号与密码登录。首次账号在服务器运行 <code>panelctl admin</code> 创建；可配置 HTTPS 保护登录信息。</p>
   </form>
 </main>
 <div id="workspace" class="workspace" hidden>
@@ -29,11 +27,11 @@
       <button class="nav" data-tab="settings">连接设置 <span>02</span></button>
       <button class="nav" data-tab="maintenance">证书与维护 <span>03</span></button>
     </nav>
-    <div class="sidebar-foot"><span class="dot"></span> 自用 · 独立维护<small id="version">v{{ version }}</small></div>
+    <div class="sidebar-foot"><span class="dot"></span> 自用 · 独立维护<small id="version">v0.4.0</small></div>
   </aside>
   <main class="content">
     <header><div><p class="eyebrow">YOUR PRIVATE NETWORK</p><h1 id="page-title">概览与节点</h1></div>
-      <div class="header-actions"><span id="username" class="muted"></span><button id="open-account">账户与安全</button><button id="refresh">刷新</button><button id="logout">退出</button></div>
+      <div class="header-actions"><span id="username" class="muted"></span><button id="open-account">账户设置</button><button id="refresh">刷新</button><button id="logout">退出</button></div>
     </header>
     <section id="overview" class="tab">
       <div class="metrics">
@@ -42,109 +40,60 @@
         <article><p>累计流量</p><strong id="total-traffic">0 B</strong><small id="stats-time">尚未采集</small></article>
         <article><p>证书剩余</p><strong id="cert-days">—</strong><small id="cert-name">无需为 REALITY 申请证书</small></article>
       </div>
-      <div id="sys-bar" class="sys-bar" hidden></div>
-      <article class="card sub-card">
-        <div class="sub-head">
-          <div><p class="eyebrow">SUBSCRIPTION</p><h3>聚合订阅导出 <span id="sub-badge" class="badge off">未启用</span></h3><p class="muted">使用独立随机 Token 一键导入全部有效节点，不暴露管理员登录态。</p></div>
-          <div class="node-actions"><button type="button" id="sub-toggle">启用订阅</button><button type="button" id="sub-rotate" hidden>重置 Token</button></div>
-        </div>
-        <div id="sub-links" class="sub-links" hidden>
-          <button type="button" data-sub-fmt="base64">复制 Base64 订阅</button>
-          <button type="button" data-sub-fmt="clash">复制 Clash / Mihomo 订阅</button>
-          <button type="button" data-sub-fmt="singbox">复制 sing-box JSON 订阅</button>
-        </div>
-      </article>
-      <div class="section-title"><div><h2>我的入站</h2><p class="muted">一处管理连接、用户、上传/下载明细与使用额度</p></div><button id="new-node" class="primary">＋ 新建入站</button></div>
+      <div class="section-title"><div><h2>我的入站</h2><p class="muted">一处管理连接、用户和使用额度</p></div><button id="new-node" class="primary">＋ 新建入站</button></div>
       <div id="nodes" class="node-list"></div>
-      <div id="empty" class="empty"><div class="empty-symbol">↗</div><h2>从第一个连接开始</h2><p>创建入站，添加用户，再把分享链接或订阅导入客户端。</p><button id="empty-new" class="primary">新建入站</button></div>
-      <p class="fine">流量与额度由常驻守护进程约每 15 秒检查；额度不是严格的实时计费边界。IPv6 监听地址“::”在部分系统上也接受 IPv4。</p>
+      <div id="empty" class="empty"><div class="empty-symbol">↗</div><h2>从第一个连接开始</h2><p>创建入站，添加用户，再把分享链接导入客户端。</p><button id="empty-new" class="primary">新建入站</button></div>
+      <p class="fine">流量与额度约每 15 秒检查；额度不是严格的实时计费边界。IPv6 监听地址“::”在部分系统上也接受 IPv4。</p>
     </section>
     <section id="settings" class="tab" hidden>
       <form id="settings-form" class="card narrow">
         <h2>连接默认值</h2><p class="muted">只影响本面板生成的代理配置。</p>
         <label>分享地址<input name="public_address" placeholder="公网 IP 或 panel.example.com" maxlength="253"><small>不填写协议或端口；入站可单独覆盖。</small></label>
-        <label>上游 DNS 服务器<input name="dns_server" placeholder="1.1.1.1、8.8.8.8、2606:4700:4700::1111 或 system" maxlength="64"><small>填写 IP 地址使用 UDP DNS，填写 <code>system</code> 使用本机解析器（纯 IPv6 VPS 推荐）。</small></label>
         <label class="check"><input type="checkbox" name="ipv4_only"> 出站仅使用 IPv4</label>
         <label class="check"><input type="checkbox" name="block_private"> 阻止代理访问服务器内网及本机地址</label>
-        <label class="check"><input type="checkbox" name="block_bittorrent"> 屏蔽 BitTorrent / P2P 协议（仅嗅探 BT，不影响 SSH 等协议）</label>
         <label>核心日志等级<select name="loglevel"><option value="warning">Warning（推荐）</option><option value="error">Error</option><option value="info">Info（排查时使用）</option></select></label>
         <button type="submit" class="primary">校验并保存</button>
       </form>
     </section>
     <section id="maintenance" class="tab" hidden>
       <div class="maintenance-grid">
-        <article class="card"><p class="eyebrow">MY WEBSITE</p><h2>自有 HTTPS 小站</h2><p id="site-detail" class="muted">尚未配置。</p><pre>sudo panelctl site www.example.com --panel-https</pre><p class="fine">自动建站、签发与续签证书，面板共用证书后可通过 HTTPS 域名 + 管理端口登录。网站默认优先 443；新建 REALITY 自动填写域名与目标端口，Hysteria2 也可直接复用内置小站作为 HTTP/3 伪装。</p></article>
-        <article class="card"><p class="eyebrow">CERTIFICATE</p><h2>自动续签，支持泛域名与多 DNS</h2><p id="cert-detail" class="muted">尚未配置证书。</p>
-          <p>凭据仅保存在服务器根权限环境中，不经过网页。支持 Cloudflare、DNSPod、阿里云、Porkbun 与 Standalone 模式：</p>
-          <pre>sudo panelctl cert example.com --wildcard --panel-https
-sudo panelctl cert example.com --provider dnspod --panel-https</pre>
-          <p class="fine">泛域名证书可同时覆盖小站、面板与多个 TLS 节点，且不在 CT 日志中暴露子域名。更换域名可加 <code>--reset</code>。</p>
+        <article class="card"><p class="eyebrow">MY WEBSITE</p><h2>自有 HTTPS 小站</h2><p id="site-detail" class="muted">尚未配置。</p><pre>sudo panelctl site www.example.com --panel-https</pre><p class="fine">自动建站、签发与续签证书，面板共用证书后可通过 HTTPS 域名 + 管理端口登录。网站默认优先 443；入站使用其他端口，新建 REALITY 自动填写域名与目标端口。</p></article>
+        <article class="card"><p class="eyebrow">CERTIFICATE</p><h2>自动续签，凭据独立</h2><p id="cert-detail" class="muted">尚未配置证书。</p>
+          <p>在服务器运行以下命令，按提示输入指定 Zone 的 API Token。凭据不会经过网页。</p><pre>sudo panelctl cert panel.example.com</pre>
+          <p class="fine">用于节点 TLS。面板也使用 HTTPS 时，在命令末尾加 <code>--panel-https</code>。DNS 验证无需开放 80 端口。</p>
         </article>
-        <article class="card"><p class="eyebrow">RECOVERY</p><h2>备份与恢复</h2><p class="muted">备份含节点密钥与流量，不含管理员密码、2FA 密钥、订阅 Token、DNS Token 或证书私钥。</p>
+        <article class="card"><p class="eyebrow">RECOVERY</p><h2>备份与恢复</h2><p class="muted">备份含节点密钥与流量，不含管理员密码、Cloudflare Token 或证书私钥。</p>
           <div class="button-row"><button id="backup">下载备份</button><button id="restore">恢复备份</button><button id="rollback" class="danger">回退上次配置</button></div>
           <input id="restore-file" type="file" accept="application/json,.json" hidden>
           <p class="fine">请妥善保管备份文件。仅支持本面板 JSON 格式；旧 x-ui 需手动迁移。</p>
         </article>
-        <article class="card"><p class="eyebrow">CORE &amp; OPS</p><h2>核心、诊断与网络优化</h2><p class="muted" id="core-detail">—</p>
-          <div class="button-row"><button id="restart-core">重启代理核心</button><button id="load-logs">查看核心日志</button></div>
-          <pre>sudo panelctl doctor
-sudo panelctl tune
-sudo panelctl firewall sync
-sudo panelctl access public --random-path --strict-host
-sudo panelctl core update</pre>
-          <p class="fine">下载校验 SHA-256，先测试现有配置；<code>panelctl tune</code> 可开启 BBR 与 16 MiB QUIC 缓冲；<code>firewall sync</code> 可自动同步 TCP/UDP 与 HY2 端口跳跃规则。</p>
+        <article class="card"><p class="eyebrow">CORE</p><h2>独立的代理服务</h2><p class="muted" id="core-detail">—</p><button id="restart-core">重启代理核心</button>
+          <p>核心更新与二进制回滚通过服务器执行：</p><pre>sudo panelctl core update
+sudo panelctl core rollback</pre><p class="fine">下载校验 SHA-256，先测试现有配置；更新或重启会短暂中断节点连接。</p>
         </article>
-        <article class="card"><p class="eyebrow">CORE LOGS</p><h2>最近核心日志（脱敏）</h2><p id="logs-note" class="muted">点击“查看核心日志”拉取最近 60 条记录。</p><pre id="logs-output" class="logs-box" hidden></pre></article>
         <article class="card"><p class="eyebrow">ACTIVITY</p><h2>最近操作</h2><ol id="audit" class="audit"></ol></article>
       </div>
     </section>
-    <footer><span>Personal Panel</span><span>个人自用 · 独立 sing-box 核心 · 无外部前端 CDN</span></footer>
+    <footer><span>Personal Panel</span><span>个人自用 · 独立代理核心 · 无外部前端 CDN</span></footer>
   </main>
 </div>
 <dialog id="account-dialog" class="narrow" aria-labelledby="account-title">
-  <div class="dialog-head"><h2 id="account-title">账户与安全</h2><button type="button" class="close" data-close="account-dialog" aria-label="关闭">×</button></div>
   <form id="account-form">
-    <p class="eyebrow">CREDENTIALS</p>
+    <div class="dialog-head"><h2 id="account-title">账户设置</h2><button type="button" class="close" data-close="account-dialog" aria-label="关闭">×</button></div>
     <label>用户名<input name="username" autocomplete="username" required maxlength="80"></label>
     <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required maxlength="128"></label>
     <label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="7" maxlength="128" placeholder="7–128 个字符，仅改用户名时留空"></label>
     <label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" maxlength="128"></label>
     <p class="fine">保存后，所有已登录设备都需要重新登录。</p>
-    <div class="dialog-actions"><span id="account-error" class="error" role="alert"></span><button type="submit" class="primary">保存账户设置</button></div>
+    <div class="dialog-actions"><span id="account-error" class="error" role="alert"></span><button type="button" data-close="account-dialog">取消</button><button type="submit" class="primary">保存并重新登录</button></div>
   </form>
-  <div class="divider"></div>
-  <section id="totp-section">
-    <p class="eyebrow">TWO-FACTOR AUTHENTICATION</p>
-    <div class="section-title compact"><h3>两步验证（TOTP 2FA） <span id="totp-badge" class="badge off">未启用</span></h3><button type="button" id="start-2fa">配置两步验证</button></div>
-    <p class="fine">兼容 Google Authenticator、1Password、Bitwarden、Aegis 等。遗失设备可在服务器运行 <code>sudo panelctl totp-reset</code> 重置。</p>
-    <form id="totp-enable-form" hidden>
-      <div id="totp-qr-wrap" class="totp-qr-wrap"><img id="totp-qr" alt="2FA 二维码"><code id="totp-secret"></code></div>
-      <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required maxlength="128"></label>
-      <label>6 位动态验证码<input name="code" inputmode="numeric" required maxlength="6" placeholder="扫描后输入当前 6 位数字"></label>
-      <div class="dialog-actions"><span id="totp-enable-error" class="error" role="alert"></span><button type="submit" class="primary">确认启用 2FA</button></div>
-    </form>
-    <form id="totp-disable-form" hidden>
-      <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required maxlength="128"></label>
-      <label>6 位动态验证码<input name="code" inputmode="numeric" required maxlength="6" placeholder="输入当前 6 位数字以关闭 2FA"></label>
-      <div class="dialog-actions"><span id="totp-disable-error" class="error" role="alert"></span><button type="submit" class="danger">关闭 2FA</button></div>
-    </form>
-  </section>
 </dialog>
 <dialog id="node-dialog">
   <form id="node-form">
     <div class="dialog-head"><div><p class="eyebrow">INBOUND</p><h2 id="node-title">新建入站</h2></div><button type="button" class="close" data-close="node-dialog" aria-label="关闭">×</button></div>
     <div class="form-grid">
       <label>名称<input name="name" required maxlength="80"></label>
-      <label>协议<select name="protocol">
-        <option value="vless-reality">VLESS · REALITY · Vision</option>
-        <option value="hysteria2">Hysteria2 · QUIC · TLS</option>
-        <option value="anytls">AnyTLS · TLS</option>
-        <option value="tuic">TUIC v5 · QUIC · TLS</option>
-        <option value="vless-ws-tls">VLESS · WebSocket · TLS</option>
-        <option value="vmess-ws-tls">VMess · WebSocket · TLS</option>
-        <option value="trojan-tls">Trojan · TCP · TLS</option>
-        <option value="shadowsocks2022">Shadowsocks 2022 · AES-128-GCM</option>
-      </select></label>
+      <label>协议<select name="protocol"><option value="vless-reality">VLESS · REALITY · Vision</option><option value="vless-ws-tls">VLESS · WebSocket · TLS</option><option value="vmess-ws-tls">VMess · WebSocket · TLS</option><option value="trojan-tls">Trojan · TCP · TLS</option><option value="shadowsocks2022">Shadowsocks 2022 · AES-128-GCM</option><option value="hysteria2">Hysteria2 · QUIC · TLS</option></select></label>
       <label>监听 IP<input name="listen" required value="::"></label>
       <label>入站端口<input name="port" type="number" min="1" max="65535" placeholder="留空随机分配"></label>
       <label>分享地址（可选）<input name="address" placeholder="留空使用全局设置" maxlength="253"></label>
@@ -155,20 +104,10 @@ sudo panelctl core update</pre>
       <label data-protocol="reality">目标端口<input name="dest_port" type="number" min="1" max="65535" value="443"></label>
       <label data-protocol="reality">私钥<input name="private_key" type="password" autocomplete="off"></label>
       <label data-protocol="reality">公钥<input name="public_key" autocomplete="off"></label>
-      <label data-protocol="reality">Short ID（支持逗号分隔最多 8 个）<input name="short_id" maxlength="200"></label>
-      <label data-protocol="reality">客户端指纹（分享链接用）<select name="fingerprint"><option value="chrome">chrome（推荐）</option><option value="safari">safari</option><option value="firefox">firefox</option><option value="ios">ios</option><option value="android">android</option><option value="edge">edge</option><option value="random">random</option><option value="randomized">randomized</option></select></label>
-      <label data-protocol="reality">最大时间差（可选）<input name="max_time_difference" placeholder="例如 1m，留空使用默认" maxlength="16"></label>
+      <label data-protocol="reality">Short ID<input name="short_id" maxlength="16"></label>
       <div data-protocol="reality" class="field-action"><button type="button" id="generate-keys">重新生成 REALITY 密钥</button></div>
       <label data-protocol="ss">服务端主密钥<input name="server_key" type="password" autocomplete="off"></label>
       <label data-protocol="hy2">Salamander 混淆密码（可选）<input name="obfs_password" type="password" maxlength="128" autocomplete="off" placeholder="留空不启用；启用时至少 8 字符"></label>
-      <label data-protocol="hy2">HTTP/3 伪装（可选）<input name="masquerade" maxlength="253" placeholder="填 site 复用内置小站，或填 https://... 反代"></label>
-      <label data-protocol="hy2">上行带宽 Mbps（0 为不限）<input name="up_mbps" type="number" min="0" max="100000" value="0"></label>
-      <label data-protocol="hy2">下行带宽 Mbps（0 为不限）<input name="down_mbps" type="number" min="0" max="100000" value="0"></label>
-      <label data-protocol="hy2">BBR 拥塞模式（可选）<select name="bbr_profile"><option value="">默认（standard）</option><option value="conservative">conservative（稳健）</option><option value="standard">standard（标准）</option><option value="aggressive">aggressive（激进）</option></select></label>
-      <label data-protocol="hy2">端口跳跃范围（可选）<input name="port_hopping" maxlength="32" placeholder="如 30000-35000，保存后跑 firewall sync"></label>
-      <label data-protocol="hy2" class="check"><input name="ignore_client_bandwidth" type="checkbox"> 忽略客户端带宽（强制 BBR，需上下行填 0）</label>
-      <label data-protocol="tuic">拥塞控制<select name="congestion_control"><option value="bbr">bbr（推荐）</option><option value="cubic">cubic</option><option value="new_reno">new_reno</option></select></label>
-      <label data-protocol="tuic" class="check"><input name="zero_rtt_handshake" type="checkbox"> 启用 0-RTT 握手</label>
     </div>
     <p id="protocol-note" class="notice"></p>
     <div class="section-title compact"><h3>用户</h3><button type="button" id="add-client">＋ 添加用户</button></div>

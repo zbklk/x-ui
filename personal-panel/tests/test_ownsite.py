@@ -114,6 +114,21 @@ class SiteConfigurationTests(unittest.TestCase):
                 manage.certificate(argparse.Namespace(domain="example.com", panel_https=False, replace_token=False))
             service.assert_any_call("enable", "--now", "personal-acme.timer")
 
+    def test_site_retry_preserves_provider_and_wildcard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = root / "cloudflare.env"
+            env.write_text("PANEL_DOMAIN=example.com\nPANEL_CERT_WILDCARD=1\n"
+                           "PANEL_DNS_PROVIDER=dns_dp\nDP_Id=1234\nDP_Key=1234567890123456\n")
+            before = manage.env_values(env)
+            (root / "acme").mkdir()
+            (root / "acme/acme.sh").touch()
+            with patch.object(manage, "CLOUDFLARE_ENV", env), patch.object(manage, "INSTALL", root), \
+                    patch.object(manage, "root_only"), patch.object(manage, "service"), \
+                    patch.object(manage.getpass, "getpass", side_effect=AssertionError("must not prompt")):
+                manage.certificate(argparse.Namespace(domain="example.com", panel_https=False, replace_token=False))
+            self.assertEqual(manage.env_values(env), before)
+
     def test_shared_certificate_https_keeps_listener_and_rolls_back_failed_panel(self):
         for mode, fail in (("public", False), ("private", False), ("public", True)):
             with self.subTest(mode=mode, fail=fail), tempfile.TemporaryDirectory() as folder:

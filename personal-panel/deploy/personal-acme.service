@@ -1,5 +1,5 @@
 [Unit]
-Description=Personal Panel isolated Cloudflare DNS certificate renewal
+Description=Personal Panel certificate issuance and renewal
 Wants=network-online.target
 After=network-online.target
 

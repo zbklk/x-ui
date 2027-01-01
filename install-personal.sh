@@ -204,7 +204,9 @@ fi
 # Public HTTP is never started, even temporarily during a legacy migration.
 panelctl access "$install_access" --port "$selected_port" --no-restart
 systemctl enable --now personal-panel.service
-systemctl is-active --quiet personal-panel.service personal-core.service personal-panel-maintain.service
+for unit in personal-panel.service personal-core.service personal-panel-maintain.service; do
+  systemctl is-active --quiet "$unit" || { printf '服务未运行：%s\n' "$unit" >&2; exit 1; }
+done
 panelctl access check
 if [[ "${PANEL_SKIP_TUNE:-0}" != 1 ]]; then
   panelctl tune || true
@@ -226,7 +228,11 @@ if [[ -n "$site_domain" ]]; then
   site_options=(--panel-https)
   [[ -z ${PANEL_SITE_PORT:-} ]] || site_options+=(--port "$PANEL_SITE_PORT")
   if ! panelctl site "$site_domain" "${site_options[@]}"; then
-    printf '%s\n' '面板已完成升级，但域名 HTTPS 设置未完成。管理入口仍为仅本机/SSH 隧道模式；请检查 DNS、Token 和日志，再运行 sudo panelctl site 你的域名 --panel-https。'
+    printf '%s\n' '面板已安装，但小站或 HTTPS 设置未完成。请用 sudo panelctl access show 确认当前访问方式。' >&2
+    printf '%s\n' '排除上方错误后，运行 sudo panelctl site 你的域名 --panel-https 重试，无需重装。' >&2
+    if [[ "$publish_after_https" == 1 && "$install_access" == private ]]; then
+      printf '%s\n' '当前仍为私有模式。重试成功且需要公网登录时，再运行 sudo panelctl access public。' >&2
+    fi
     exit 1
   fi
   if [[ "$publish_after_https" == 1 && "$install_access" == private ]]; then
@@ -236,7 +242,7 @@ if [[ -n "$site_domain" ]]; then
 fi
 cat <<'MSG'
 
-Personal Panel 0.6.0 已安装，代理核心为 sing-box（支持 REALITY / Hysteria2 / AnyTLS / TUIC v5 / SS2022）。
+Personal Panel 0.6.1 已安装，代理核心为 sing-box（支持 REALITY / Hysteria2 / AnyTLS / TUIC v5 / SS2022）。
 填入域名且证书配置成功时，请使用上方输出的 HTTPS 域名 + 管理端口登录。
 仅在启用公网 HTTPS 管理时，才需要在云防火墙放行管理端口 TCP。
 旧 x-ui 未被修改；原有 Personal Panel 管理员、节点及数据已保留。

@@ -1,6 +1,6 @@
 # Personal Panel · 自用 sing-box 面板
 
-独立实现的私人节点管理面板，当前版本 **0.6.0**，默认核心为 **sing-box 1.14.13**（含 QUIC / Hysteria2 / TUIC / AnyTLS 与逐用户统计模块）。
+独立实现的私人节点管理面板，当前版本 **0.6.1**，默认核心为 **sing-box 1.14.13**（含 QUIC / Hysteria2 / TUIC / AnyTLS 与逐用户统计模块）。
 
 管理面板**默认只监听本机**，避免在公网明文 HTTP 传输登录凭据。安装时配置域名并完成证书签发后，可通过 **HTTPS 域名 + 管理端口** 公网登录，并支持**随机隐蔽路径前缀**、**严格域名校验**、**IPv6 `/64` 登录限流**与**TOTP 两步验证（2FA）**；支持 **Base64 / Clash(Mihomo) / sing-box** 聚合订阅导出、**泛域名证书与多 DNS 服务商**自动续签、**BBR 与 QUIC 缓冲区优化**及一键健康诊断。采用 Python / Flask / Gunicorn / SQLite 与 sing-box 官方源码统计构建，前端无需外部 CDN。
 
@@ -36,9 +36,24 @@ ssh -N -L 54322:127.0.0.1:54322 root@SERVER_IP
 sudo panelctl access public --random-path --strict-host
 ```
 
-### 已有面板升级与 0.6.0 变更
+### 0.6.1 证书修复
 
-再次执行上方同一条安装命令即可平滑升级到 **0.6.0**，原有管理员、节点、密钥、累计流量与证书全部保留：
+新版 acme.sh 会拒绝旧脚本指定的 `ec-256`。0.6.1 使用 `ec-384` 签发 DNS 验证和独立验证证书。已有证书继续按期续签，无需重置凭据、删除证书或强制签发。
+
+如果安装曾停在域名 HTTPS 设置，先更新到 0.6.1。若已安装修复版，只需把下方示例域名换成自己的域名再执行。
+
+```bash
+sudo panelctl site www.example.com --panel-https
+sudo panelctl access check
+```
+
+证书任务最长等待 10 分钟。遇到失败时按终端提示检查本机日志，分享前请隐去凭据、验证记录和私密路径。重试会保留已有的 DNS 服务商、凭据、泛域名设置和面板访问方式。尚未完成签发时会重新申请，已签发且部署中断时优先使用现有证书。
+
+小站和面板使用不同的端口。若面板仍监听 `127.0.0.1`，可继续使用 SSH 隧道。确需公网登录时，在 HTTPS 检查成功后再运行 `sudo panelctl access public`，并在云防火墙限制管理端口的来源 IP。原来已启用公网 HTTPS 的实例重新安装时会保留客户端 IP 白名单。
+
+### 已有面板升级与 0.6.0 功能
+
+再次执行上方安装命令即可升级到 **0.6.1**。原有管理员、节点、密钥、累计流量与证书均保留。以下功能从 0.6.0 开始提供。
 
 - **核心升级与协议扩展**：升级至 **sing-box 1.14.13**；新增 **AnyTLS** 与 **TUIC v5** 协议；Hysteria2 新增内置小站/反代 HTTP/3 `masquerade` 伪装、上下行带宽/忽略客户端带宽、BBR 拥塞模式与端口跳跃（`mport` + `panelctl firewall sync`）；REALITY 支持多 Short ID、客户端指纹与 `max_time_difference`。
 - **订阅与可视化**：新增独立 Token 保护的聚合订阅导出（Base64 / Clash Mihomo YAML / sing-box JSON，附 `Subscription-Userinfo` 流量/到期头）；新增用户上传/下载明细、入站总流量、VPS 系统状态条及脱敏核心日志查看。

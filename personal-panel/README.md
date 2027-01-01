@@ -1,4 +1,4 @@
-# Personal Panel 0.6.0
+# Personal Panel 0.6.1
 
 新实现的自用面板，默认代理核心为 **sing-box 1.14.13**，支持 **VLESS REALITY Vision、Hysteria2、AnyTLS、TUIC v5、VLESS/VMess WS TLS、Trojan TLS 和 Shadowsocks 2022**，不依赖旧 Go 面板或闭源发布包。
 

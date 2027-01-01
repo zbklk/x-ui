@@ -99,6 +99,13 @@ class AccessCLITests(unittest.TestCase):
         service.assert_called_once_with("restart", "personal-panel.service")
         self.assertEqual(self.env.with_suffix('.env.previous').read_text(), self.original)
 
+    def test_reinstall_does_not_broaden_public_client_allowlist(self):
+        clients = "127.0.0.0/8,::1/128,198.51.100.7/32"
+        self.env.write_text(self.original.replace("127.0.0.0/8,::1/128", clients)
+                            .replace("127.0.0.1:55444", "0.0.0.0:55444") + "PANEL_ACCESS=public\n")
+        self.configure(self.args(no_restart=True))
+        self.assertEqual(manage.env_values(self.env)["PANEL_ALLOWED_CLIENTS"], clients)
+
     def test_custom_port_and_return_to_private(self):
         self.configure(self.args(port=54323))
         self.assertEqual(manage.env_values(self.env)["PANEL_BIND"], "0.0.0.0:54323")

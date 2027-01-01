@@ -67,7 +67,10 @@ def download(url, limit=100 * 1024 * 1024):
 
 
 def service(*args, check=True):
-    return subprocess.run(["systemctl", *args], check=check, capture_output=True, text=True, timeout=90)
+    # DNS propagation can take longer than the normal service timeout. Wait
+    # for the result of the oneshot unit (TimeoutStartSec=600) before retrying.
+    timeout = 630 if args == ("start", "personal-acme.service") else 90
+    return subprocess.run(["systemctl", *args], check=check, capture_output=True, text=True, timeout=timeout)
 
 
 def check_core(path):
@@ -286,8 +289,10 @@ def configure_access(args):
         else:
             listen = "::" if ":" in address else "0.0.0.0"
         values.update(PANEL_ACCESS=args.mode, PANEL_BIND=make_bind(listen, port))
-        values["PANEL_ALLOWED_CLIENTS"] = ",".join(["127.0.0.0/8", "::1/128"] + args.allow_client) if args.allow_client else (
-            "0.0.0.0/0,::/0" if args.mode == "public" else "127.0.0.0/8,::1/128")
+        if args.allow_client:
+            values["PANEL_ALLOWED_CLIENTS"] = ",".join(["127.0.0.0/8", "::1/128"] + args.allow_client)
+        elif previous.get("PANEL_ACCESS") != args.mode or "PANEL_ALLOWED_CLIENTS" not in values:
+            values["PANEL_ALLOWED_CLIENTS"] = "0.0.0.0/0,::/0" if args.mode == "public" else "127.0.0.0/8,::1/128"
         allowed_hosts = list(DEFAULT_HOSTS) + values.get("PANEL_ALLOWED_HOSTS", "").split(",")
         if address:
             values["PANEL_PUBLIC_ADDRESS"] = address
@@ -357,6 +362,46 @@ def _reset_acme_state():
             shutil.rmtree(certs_dir, ignore_errors=True)
 
 
+def acme_failure_hint(started):
+    # Match known diagnostics from this invocation without echoing DNS
+    # credentials, TXT challenges, paths or raw third-party error messages.
+    try:
+        result = subprocess.run(
+            ["journalctl", "-u", "personal-acme.service", "--since", "@" + str(started),
+             "--no-pager", "-o", "cat", "-n", "60"],
+            capture_output=True, text=True, errors="replace", check=False, timeout=5)
+        log = result.stdout.lower()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    hints = (
+        ("--keylength ec-256 is no longer recommended", "签发脚本仍指定 ec-256，请更新至 0.6.1 或更高版本。"),
+        ("certificate/key validation failed", "新证书或私钥不完整，或两者不匹配。"),
+        ("rate limit", "签发请求已限流，请按证书机构提示的时间重试。"),
+        ("too many certificates", "证书签发已限流，请按证书机构提示的时间重试。"),
+        ("invalid domain", "DNS 服务商未能识别域名，请核对域名所属区域、凭据与授权范围。"),
+        ("error adding txt record", "DNS TXT 验证记录写入失败，请检查 DNS 编辑权限和区域设置。"),
+        ("timed out waiting for dns", "等待 DNS TXT 生效超时，请检查权威 DNS 解析。"),
+        ("permission denied", "证书任务遇到权限错误，请检查服务目录及脚本权限。"),
+    )
+    return next((hint for pattern, hint in hints if pattern in log), "")
+
+
+def start_acme():
+    print("正在申请或检查证书，DNS 验证可能需要几分钟。", flush=True)
+    started = int(time.time())
+    logs = "请在本机查看 sudo journalctl -u personal-acme.service -n 40 --no-pager -o cat，勿公开敏感信息。"
+    try:
+        service("start", "personal-acme.service")
+    except subprocess.TimeoutExpired:
+        raise PanelError("等待证书服务超时，请先确认任务状态，避免重复申请。" + logs) from None
+    except subprocess.CalledProcessError:
+        raise PanelError("证书签发或部署失败。" + acme_failure_hint(started) + logs) from None
+    try:
+        service("enable", "--now", "personal-acme.timer")
+    except subprocess.SubprocessError:
+        raise PanelError("证书任务已完成，但自动续签定时器启用失败，请检查 personal-acme.timer。") from None
+
+
 def certificate(args):
     root_only()
     reset = getattr(args, "reset", False)
@@ -370,16 +415,21 @@ def certificate(args):
     domain = host(args.domain)
     if "." not in domain or ":" in domain or re.fullmatch(r"[\d.]+", domain):
         raise PanelError("需要可公开验证的域名，不能使用 IP 或通配符")
-    wildcard = getattr(args, "wildcard", False)
-    provider = getattr(args, "provider", "cloudflare") or "cloudflare"
+    path = CLOUDFLARE_ENV
+    existing = {} if reset else env_values(path)
+    # A same-domain 'site' retry must retain the selected DNS backend and SANs.
+    wildcard = getattr(args, "wildcard", False) or existing.get("PANEL_CERT_WILDCARD") == "1"
+    provider = getattr(args, "provider", None)
+    if not provider:
+        plugin = existing.get("PANEL_DNS_PROVIDER", "dns_cf")
+        provider = "standalone" if existing.get("PANEL_ACME_MODE") == "standalone" else next(
+            (name for name, (hook, _) in DNS_PROVIDERS.items() if hook == plugin), None)
     if provider != "standalone" and provider not in DNS_PROVIDERS:
         raise PanelError("支持的证书验证方式：cloudflare、dnspod、alidns、porkbun、standalone")
     if wildcard and provider == "standalone":
         raise PanelError("通配符证书（--wildcard）必须使用 DNS 验证（如 cloudflare / dnspod / alidns / porkbun）")
-    path = CLOUDFLARE_ENV
     if reset:
         _reset_acme_state()
-    existing = env_values(path)
     if existing.get("PANEL_DOMAIN") and existing["PANEL_DOMAIN"] != domain:
         raise PanelError("当前已配置其他域名证书；如需更换域名请附加 --reset（仅重置本面板专用 ACME，不影响旧 x-ui）")
     if not (INSTALL / "acme/acme.sh").exists():
@@ -392,7 +442,7 @@ def certificate(args):
     else:
         dns_plugin, fields = DNS_PROVIDERS[provider]
         env_lines.append(f"PANEL_DNS_PROVIDER={dns_plugin}")
-        same_provider = existing.get("PANEL_DNS_PROVIDER", "dns_cf") == dns_plugin
+        same_provider = existing.get("PANEL_ACME_MODE") != "standalone" and existing.get("PANEL_DNS_PROVIDER", "dns_cf") == dns_plugin
         reuse = existing.get("PANEL_DOMAIN") == domain and same_provider and not getattr(args, "replace_token", False)
         for key, prompt, secret, pattern in fields:
             val = existing.get(key, "") if reuse else (getpass.getpass(prompt).strip() if secret else input(prompt).strip())
@@ -401,8 +451,7 @@ def certificate(args):
             env_lines.append(f"{key}={val}")
     # Only this dedicated service receives DNS tokens. The web service cannot read them.
     atomic_write(path, "\n".join(env_lines) + "\n", 0o600)
-    service("start", "personal-acme.service")
-    service("enable", "--now", "personal-acme.timer")
+    start_acme()
     if args.panel_https:
         panel_env = PANEL_ENV
         values = env_values(panel_env)
@@ -705,7 +754,9 @@ def doctor(args):
         except Exception as exc:
             add("certificate", False, f"证书解析失败：{exc}")
     else:
-        add("certificate", True, "未配置（仅使用 REALITY / SS2022 时无需证书）")
+        expected = values.get("PANEL_TLS") == "on" or CLOUDFLARE_ENV.exists()
+        add("certificate", not expected, "尚未部署证书，请查看 personal-acme.service 日志" if expected
+            else "未配置（仅使用 REALITY / SS2022 时无需证书）")
 
     metrics = system_metrics()
     tcp_cc = metrics.get("tcp_cc", "unknown")
@@ -822,7 +873,8 @@ def main():
     p.add_argument("--panel-https", action="store_true")
     p.add_argument("--replace-token", action="store_true", help="重新输入 DNS API 凭据")
     p.add_argument("--wildcard", action="store_true", help="同时签发通配符证书 *.域名（DNS 验证）")
-    p.add_argument("--provider", choices=("cloudflare", "dnspod", "alidns", "porkbun", "standalone"), default="cloudflare")
+    p.add_argument("--provider", choices=("cloudflare", "dnspod", "alidns", "porkbun", "standalone"),
+                   help="默认沿用已配置的验证方式，首次默认 cloudflare")
     p.add_argument("--reset", action="store_true", help="清理本面板专用 ACME 状态（用于更换域名）")
     p = commands.add_parser("site", help="创建自有 HTTPS 小站、自动续签并预设 REALITY 目标")
     p.add_argument("domain")

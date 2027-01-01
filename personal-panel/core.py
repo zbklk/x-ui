@@ -25,7 +25,7 @@ import time
 import uuid
 from urllib.parse import quote, urlencode, urlsplit
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 PROTOCOLS = (
     "vless-reality",
     "vless-ws-tls",

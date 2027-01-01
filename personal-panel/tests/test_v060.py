@@ -357,7 +357,8 @@ if [[ "$*" == *" --issue "* ]]; then
   touch "$FAKE_ROOT/acme-data/certs/example.com_ecc/example.com.conf"
 fi
 if [[ "$*" == *" --install-cert "* ]]; then
-  touch "$FAKE_ROOT/tls/.key.pem.new" "$FAKE_ROOT/tls/.fullchain.pem.new"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 1 -subj /CN=example.com \
+    -keyout "$FAKE_ROOT/tls/.key.pem.new" -out "$FAKE_ROOT/tls/.fullchain.pem.new"
 fi
 ''')
         fake.chmod(0o755)
@@ -368,6 +369,7 @@ fi
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = (self.root / "calls").read_text()
         self.assertIn("--issue --dns dns_dp -d example.com -d *.example.com", calls)
+        self.assertIn("--keylength ec-384", calls)
         self.assertIn(".key.pem.new", calls)
         # Test cert-deployed.sh atomic swap
         deploy_src = (Path(__file__).resolve().parents[1] / "deploy/cert-deployed.sh").read_text()
@@ -380,6 +382,17 @@ fi
         self.assertTrue((self.root / "tls/fullchain.pem").exists())
         self.assertTrue((self.root / "tls/reload.trigger").exists())
         self.assertFalse((self.root / "tls/.key.pem.new").exists())
+        old_key = (self.root / "tls/key.pem").read_bytes()
+        old_chain = (self.root / "tls/fullchain.pem").read_bytes()
+        (self.root / "tls/reload.trigger").unlink()
+        (self.root / "tls/.fullchain.pem.new").write_bytes(old_chain)
+        subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:secp384r1",
+                        "-out", str(self.root / "tls/.key.pem.new")], check=True, capture_output=True)
+        failed = subprocess.run(["bash", str(deploy_sh)], capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual((self.root / "tls/key.pem").read_bytes(), old_key)
+        self.assertEqual((self.root / "tls/fullchain.pem").read_bytes(), old_chain)
+        self.assertFalse((self.root / "tls/reload.trigger").exists())
 
     def test_cli_access_stealth_flags_and_firewall_sync(self):
         env_file = self.root / "panel.env"

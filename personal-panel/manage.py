@@ -405,6 +405,10 @@ def main():
     p.add_argument("--username")
     commands.add_parser("maintain")
     commands.add_parser("status")
+    p = commands.add_parser("doctor", help="只读检查面板、核心、维护定时器、统计和证书")
+    p.add_argument("--json", action="store_true")
+    p = commands.add_parser("check-node", help="本机检查 REALITY 的 IP 和域名 HTTPS 转发，会计入少量流量")
+    p.add_argument("port", type=int)
     commands.add_parser("install-acme")
     commands.add_parser("cert-deployed")
     p = commands.add_parser("access", help="设置公网 / 私有访问、管理端口或查看访问地址")
@@ -430,7 +434,7 @@ def main():
     p.add_argument("action", choices=("install", "update", "rollback", "migrate"))
     args = parser.parse_args()
     try:
-        if args.command in ("admin", "maintain", "status"):
+        if args.command in ("admin", "maintain", "status", "doctor", "check-node"):
             unprivileged_cli()
         if args.command == "admin":
             admin(args)
@@ -456,6 +460,14 @@ def main():
             configure_access(args)
         elif args.command == "maintain":
             Core().maintain()
+        elif args.command == "doctor":
+            from diagnostics import doctor
+            return doctor(args.json)
+        elif args.command == "check-node":
+            if not 1 <= args.port <= 65535:
+                raise PanelError("入站端口必须在 1–65535 之间")
+            from check_node import check_node
+            return check_node(args.port)
         elif args.command == "status":
             print(json.dumps(Core().status(), ensure_ascii=False, indent=2))
     except PanelError as e:

@@ -26,6 +26,7 @@ async function api(path,method='GET',data) {
 }
 function showLogin() {
   csrf='';snapshot=null;
+  clearFeed();
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   $('workspace').hidden=true;$('login').hidden=false;
 }
@@ -35,13 +36,119 @@ function date(v){return v?new Date(v*1000).toLocaleString():'不限期';}
 function localInput(v){if(!v)return '';const d=new Date(v*1000);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
 function userState(c,u){if(!c.enabled)return '已禁用';if(c.expires_at&&c.expires_at<=Date.now()/1000)return '已到期';if(c.quota_bytes&&u.up+u.down>=c.quota_bytes)return '额度用尽';return '可用';}
 async function refresh(){if(refreshing||!csrf)return;refreshing=true;try{snapshot=await api('/api/state');render();}finally{refreshing=false;}}
+function renderHealth(status) {
+  const info = status.core_service || {};
+  const state = status.core_status;
+  const labels = { active: '运行中', activating: '启动中', reloading: '重载中', deactivating: '停止中',
+    inactive: '已停止', failed: '运行失败', 'not-found': '服务缺失' };
+  const label = info.substate?.startsWith('auto-restart') ? '重启中' : labels[state] || '状态未知';
+  const details = [status.core, label];
+  if (info.result && info.result !== 'success') details.push(info.result);
+  if (info.restarts) details.push('自动重启 ' + info.restarts + ' 次');
+  $('core-status').textContent = label;
+  $('core-status').classList.toggle('needs-attention', !['active', 'reloading'].includes(state));
+  $('core-version').textContent = status.core;
+  $('core-detail').textContent = details.join(' · ');
+  const sys = status.system || {}, summary = [];
+  if (sys.load) summary.push('负载 ' + sys.load[0] + ' / ' + sys.cpus + ' 核');
+  if (sys.mem_total) summary.push('内存 ' + bytes(sys.mem_used) + ' / ' + bytes(sys.mem_total));
+  if (sys.disk_total) summary.push('磁盘 ' + bytes(sys.disk_used) + ' / ' + bytes(sys.disk_total));
+  if (sys.uptime != null) summary.push('已运行 ' + Math.floor(sys.uptime / 86400) + ' 天 ' + Math.floor(sys.uptime / 3600 % 24) + ' 小时');
+  if (sys.tcp_cc) summary.push('TCP ' + sys.tcp_cc);
+  if (info.restarts) summary.push('核心自动重启 ' + info.restarts + ' 次');
+  $('host-metrics').replaceChildren(...summary.map(s => el('span', {}, s)));
+  $('host-metrics').hidden = !summary.length;
+}
+
+let issuedToken = '';
+function clearFeed() {
+  issuedToken = '';
+  $('feed-links').hidden = $('feed-manual').hidden = true;
+  $('feed-url').value = '';
+  $('export-error').textContent = '';
+}
+function renderSubscription({enabled, available}) {
+  $('feed-badge').className = enabled ? 'badge' : 'badge off';
+  $('feed-badge').textContent = enabled ? '已启用' : '未启用';
+  $('feed-issue').hidden = !available;
+  $('feed-issue').textContent = enabled ? '重新生成链接' : '生成订阅链接';
+  $('feed-revoke').hidden = !enabled;
+  $('feed-note').textContent = available
+    ? '使用独立链接自动更新。重新生成或停用后，旧链接立即失效，已经导入的节点仍可使用。'
+    : '在线订阅需要通过 HTTPS 登录面板，现可下载配置文件。';
+}
+$('open-export').onclick = () => {
+  clearFeed();
+  renderSubscription(snapshot.subscription);
+  $('export-dialog').showModal();
+};
+$('export-dialog').addEventListener('close', clearFeed);
+for (const button of document.querySelectorAll('[data-export]')) {
+  button.onclick = async () => {
+    $('export-error').textContent = '';
+    button.disabled = true;
+    try {
+      const fmt = button.dataset.export;
+      const response = await fetch('/api/export/' + fmt, { credentials: 'same-origin' });
+      if (response.status === 401) { showLogin(); return; }
+      if (!response.ok) throw Error((await response.json()).error || '导出失败');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = 'personal-panel.' + ({base64: 'txt', clash: 'yaml', singbox: 'json'})[fmt];
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 15000);
+    } catch (e) { $('export-error').textContent = e.message; }
+    finally { button.disabled = false; }
+  };
+}
+async function changeFeed(action) {
+  if (snapshot.subscription.enabled && !confirm('所有旧订阅链接将立即失效，继续？')) return;
+  $('feed-issue').disabled = $('feed-revoke').disabled = true;
+  try {
+    const result = await api('/api/subscription', 'POST', {action});
+    if (!snapshot) return;
+    clearFeed();
+    snapshot.subscription.enabled = result.enabled;
+    renderSubscription(snapshot.subscription);
+    if ($('export-dialog').open && result.token) {
+      issuedToken = result.token;
+      $('feed-links').hidden = false;
+    }
+  } catch (e) { $('export-error').textContent = e.message; }
+  finally { $('feed-issue').disabled = $('feed-revoke').disabled = false; }
+}
+$('feed-issue').onclick = () => changeFeed('issue');
+$('feed-revoke').onclick = () => changeFeed('revoke');
+for (const button of document.querySelectorAll('[data-feed]')) {
+  button.onclick = async () => {
+    if (!issuedToken) return;
+    const url = location.origin + '/sub/' + issuedToken + '/' + button.dataset.feed;
+    $('feed-manual').hidden = true;
+    $('feed-url').value = '';
+    try {
+      await navigator.clipboard.writeText(url);
+      $('feed-note').textContent = '已复制 ' + button.dataset.feed + ' 订阅链接，请妥善保存。';
+    } catch {
+      if (!$('export-dialog').open || !issuedToken) return;
+      $('feed-manual').hidden = false;
+      $('feed-url').value = url;
+      $('feed-url').select();
+    }
+  };
+}
+
 function render(){
   const {state,usage,status}=snapshot;
-  $('version').textContent=`v${status.version}`;
-  $('core-status').textContent=status.core_status==='active'?'运行中':status.core_status==='activating'?'启动中':'未运行';
-  $('core-version').textContent=status.core;$('core-detail').textContent=status.core;
+  $('version').textContent = 'v' + status.version + ' · 测试版';
+  renderHealth(status);
+  renderSubscription(snapshot.subscription);
   $('node-count').textContent=`${state.nodes.length} / ${state.nodes.reduce((n,x)=>n+x.clients.length,0)}`;
-  $('total-traffic').textContent=bytes(Object.values(usage).reduce((n,x)=>n+x.up+x.down,0));
+  let total = 0;
+  for (const node of state.nodes) for (const client of node.clients) {
+    const u = usage[client.id];
+    if (u) total += u.up + u.down;
+  }
+  $('total-traffic').textContent = bytes(total);
   $('stats-time').textContent=status.stats.stats_success?`最近采集 ${date(Number(status.stats.stats_success))}`:'等待首次流量采集';
   if(status.stats.stats_error)$('stats-time').textContent='采集异常，请检查代理核心与维护任务';
   const c=status.certificate;$('cert-days').textContent=c.present?`${c.days_left} 天`:'未配置';
@@ -56,7 +163,7 @@ function render(){
     const title=el('h3',{},n.name,el('span',{class:`badge ${n.enabled?'':'off'}`},n.enabled?'启用':'停用'));
     const header=el('div',{class:'node-head'},el('div',{class:'node-heading'},el('div',{class:'node-icon'},'↗'),el('div',{},title,el('div',{class:'node-meta'},`${names[n.protocol]} · ${n.listen}:${n.port}`))),el('div',{class:'node-actions'},edit,toggle,del));
     const clients=el('div',{class:'clients'});
-    for(const c of n.clients){const u=usage[c.id]||{up:0,down:0};clients.append(el('div',{class:'client-row'},el('div',{},el('span',{},c.name,el('span',{class:`badge ${userState(c,u)==='可用'?'':'off'}`},userState(c,u))),el('small',{},`${bytes(u.up+u.down)} / ${c.quota_bytes?bytes(c.quota_bytes):'不限量'} · ${c.expires_at?`到期 ${date(c.expires_at)}`:'不限期'}`)),el('div',{class:'client-buttons'},el('button',{onclick:()=>attempt(()=>openShare(n.id,c.id))},'分享 / 二维码'),el('button',{onclick:()=>attempt(async()=>{if(confirm(`重置“${c.name}”累计流量？`)){await api(`/api/usage/${c.id}/reset`,'POST');await refresh();}})},'重置流量'))));}
+    for(const c of n.clients){const u=usage[c.id]||{up:0,down:0};clients.append(el('div',{class:'client-row'},el('div',{},el('span',{},c.name,el('span',{class:`badge ${userState(c,u)==='可用'?'':'off'}`},userState(c,u))),el('small',{}, `↑ ${bytes(u.up)} · ↓ ${bytes(u.down)} · ${bytes(u.up+u.down)} / ${c.quota_bytes?bytes(c.quota_bytes):'不限量'} · ${c.expires_at?`到期 ${date(c.expires_at)}`:'不限期'}`)),el('div',{class:'client-buttons'},el('button',{onclick:()=>attempt(()=>openShare(n.id,c.id))},'分享 / 二维码'),el('button',{onclick:()=>attempt(async()=>{if(confirm(`重置“${c.name}”累计流量？`)){await api(`/api/usage/${c.id}/reset`,'POST');await refresh();}})},'重置流量'))));}
     $('nodes').append(el('article',{class:'node'},header,clients));
   }
   const f=$('settings-form');
@@ -152,4 +259,4 @@ $('restore-file').onchange=()=>attempt(async()=>{const file=$('restore-file').fi
 $('rollback').onclick=()=>attempt(async()=>{if(confirm('回退到上一次保存配置前的状态？')){await api('/api/rollback','POST');toast('已回退');await refresh();}});
 $('restart-core').onclick=()=>attempt(async()=>{if(confirm('重启代理核心 会短暂中断节点连接。继续？')){await api('/api/restart-core','POST');toast('已请求重启');setTimeout(()=>attempt(refresh),2000);}});
 (async()=>{try{const r=await api('/api/session');csrf=r.csrf;showWorkspace(r.username);await refresh();}catch{showLogin();}})();
-setInterval(()=>{if(!document.hidden&&!$('workspace').hidden&&!$('node-dialog').open)attempt(refresh);},15000);
+setInterval(()=>{if(!document.hidden&&!$('workspace').hidden&&!document.querySelector('dialog[open]'))attempt(refresh);},15000);

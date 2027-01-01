@@ -439,6 +439,13 @@ class SingboxIntegrationTests(unittest.TestCase):
         before = self.core.usage()
         self.core.record_stats(query_stats(self.core.stats_port), "singbox-generation")
         self.assertEqual(before, self.core.usage())
+        # Exercise the 0.5-compatible exported profile and CLI transport against
+        # the same real private fixture. No traffic leaves the runner.
+        from subscriptions import singbox_outbound
+        from check_node import fetch
+        probe = singbox_outbound(reality, reality["clients"][0], "127.0.0.1", "node-check")
+        self.assertTrue(fetch(SINGBOX, probe, f"http://127.0.0.1:{origin}/"))
+        self.assertFalse(fetch(SINGBOX, probe, f"http://127.0.0.1:{port()}/"))
         reality["clients"][0]["quota_bytes"] = 1
         with patch.dict(os.environ, PANEL_SITE_DOMAIN="example.com", PANEL_SITE_PORT=str(site_port)):
             limited = self.core.compile(state, self.core.usage())

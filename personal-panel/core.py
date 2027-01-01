@@ -24,7 +24,7 @@ import time
 import uuid
 from urllib.parse import quote, urlencode
 
-VERSION = "0.5.0"
+VERSION = "0.5.1-dev"
 PROTOCOLS = ("vless-reality", "vless-ws-tls", "vmess-ws-tls", "trojan-tls", "shadowsocks2022", "hysteria2")
 DEFAULT_SETTINGS = {"public_address": "", "ipv4_only": True, "block_private": True, "loglevel": "warning"}
 PRIVATE_IPS = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
@@ -602,13 +602,15 @@ class Core:
                     stale.unlink()
 
     def status(self):
+        from diagnostics import service_status, system_metrics
         try:
-            version = subprocess.run([self.binary, "version"], capture_output=True, text=True, timeout=3).stdout.splitlines()[0]
-            running = subprocess.run(["systemctl", "is-active", self.service], capture_output=True, text=True, timeout=3).stdout.strip()
-        except (OSError, IndexError, subprocess.TimeoutExpired):
-            version, running = "未安装", "unknown"
+            version = subprocess.run([self.binary, "version"], capture_output=True, text=True,
+                                     check=True, timeout=3).stdout.splitlines()[0]
+        except (OSError, IndexError, subprocess.SubprocessError):
+            version = "无法读取版本"
+        service = service_status(self.service)
         with self.db() as db:
-            meta = {r["key"]: r["value"] for r in db.execute("SELECT * FROM meta")}
+            meta = dict(db.execute("SELECT key,value FROM meta WHERE key IN ('stats_success','stats_error')"))
             audit = [dict(r) for r in db.execute("SELECT at,action FROM audit ORDER BY id DESC LIMIT 10")]
         cert = {"present": False}
         try:
@@ -619,5 +621,6 @@ class Core:
                     "names": [v for k, v in parsed.get("subjectAltName", []) if k == "DNS"]}
         except (OSError, ValueError, ssl.SSLError):
             pass
-        return {"version": VERSION, "core": version, "core_status": running, "core_engine": self.engine,
+        return {"version": VERSION, "core": version, "core_status": service["state"],
+                "core_service": service, "system": system_metrics(), "core_engine": self.engine,
                 "stats": meta, "certificate": cert, "site": owned_site(), "audit": audit}

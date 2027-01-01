@@ -18,8 +18,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Never auto-trust a sibling directory beside an installer downloaded into /tmp.
 # Always resolve the requested GitHub ref once and fetch that immutable snapshot.
-ref=${PANEL_SOURCE_REF:-main}
-[[ "$ref" == main || "$ref" =~ ^[a-f0-9]{40}$ ]] || { echo 'PANEL_SOURCE_REF 仅接受 main 或完整提交 SHA'; exit 1; }
+ref=${PANEL_SOURCE_REF:-dev/panel-0.5-compatible}
+[[ "$ref" == dev/panel-0.5-compatible || "$ref" =~ ^[a-f0-9]{40}$ ]] || { echo 'PANEL_SOURCE_REF 仅接受 dev/panel-0.5-compatible 或完整提交 SHA'; exit 1; }
 curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
   "https://api.github.com/repos/zbklk/x-ui/commits/$ref" -o "$work/commit.json"
 source_commit=$(python3 -c 'import json,sys,re; s=json.load(open(sys.argv[1]))["sha"]; assert re.fullmatch("[a-f0-9]{40}",s); print(s)' "$work/commit.json")
@@ -123,7 +123,7 @@ for old in sorted(folder.glob('before-install-*.sqlite3'))[:-7]:
     old.unlink()
 PY
 fi
-for file in app.py core.py singbox.py stats_rpc.py core_deploy.py access.py accounts.py ownsite.py site_server.py manage.py wsgi.py gunicorn.conf.py requirements.txt upstream.json singbox-source.json; do
+for file in app.py diagnostics.py subscriptions.py check_node.py core.py singbox.py stats_rpc.py core_deploy.py access.py accounts.py ownsite.py site_server.py manage.py wsgi.py gunicorn.conf.py requirements.txt upstream.json singbox-source.json; do
   install -m 644 "$source_dir/$file" "/opt/personal-panel/$file"
 done
 for directory in templates static deploy site; do
@@ -200,7 +200,7 @@ if [[ -n "$site_domain" ]]; then
 fi
 cat <<'MSG'
 
-Personal Panel 0.5.0 已安装，代理核心为 sing-box（支持 Hysteria2 / QUIC）。填入域名且证书配置成功时，请使用上方输出的 HTTPS 域名 + 管理端口登录。
+Personal Panel 0.5.1-dev 测试版已安装，代理核心为 sing-box（支持 Hysteria2 / QUIC）。填入域名且证书配置成功时，请使用上方输出的 HTTPS 域名 + 管理端口登录。
 仅在启用公网 HTTPS 管理时，才需要在云防火墙放行管理端口 TCP。
 旧 x-ui 未被修改；原有 Personal Panel 管理员、节点及数据已保留。
 登录后可在右上角「账户设置」修改用户名或密码。

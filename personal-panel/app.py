@@ -17,8 +17,9 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 
 from access import AccessPolicy
+from subscriptions import register_exports, subscription_id
 from accounts import save_admin, validate_password, validate_username
-from core import Core, PanelError, atomic_write, clean_node, owned_site, share_link, uid
+from core import VERSION, Core, PanelError, atomic_write, clean_node, owned_site, share_link, uid
 
 COOKIE = "personal_panel_session"
 
@@ -35,6 +36,7 @@ def create_app(core=None, testing=False):
     secure = policy.tls
     app.extensions["core"] = core
     app.extensions["access"] = policy
+    register_exports(app, core, secure)
 
     @app.before_request
     def guard():
@@ -94,7 +96,7 @@ def create_app(core=None, testing=False):
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", version=VERSION)
 
     @app.get("/healthz")
     def health():
@@ -187,7 +189,9 @@ def create_app(core=None, testing=False):
 
     @app.get("/api/state")
     def state():
-        return jsonify(state=core.state(), usage=core.usage(), status=core.status())
+        with core.db() as db:
+            subscription = {"enabled": bool(subscription_id(db)), "available": secure and request.is_secure}
+        return jsonify(state=core.state(), usage=core.usage(), status=core.status(), subscription=subscription)
 
     @app.post("/api/nodes")
     def add_node():

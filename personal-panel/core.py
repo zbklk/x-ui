@@ -56,6 +56,11 @@ class PanelError(ValueError):
     pass
 
 
+def config_text(config):
+    """Use identical bytes for migrations, web edits and daemon comparisons."""
+    return json.dumps(config, indent=2)
+
+
 def atomic_write(path, data, mode=0o600):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -624,7 +629,7 @@ class Core:
         return xray_config(state, usage, stats_port=self.stats_port, tls_dir=self.tls_dir)
 
     def validate_config(self, config):
-        content = json.dumps(config, indent=2)
+        content = config_text(config)
         if self.test_mode:
             return content
         fd, path = tempfile.mkstemp(prefix="validate-", suffix=".json", dir=self.config_dir)
@@ -803,7 +808,7 @@ class Core:
         with self.lock():
             self.collect_stats()
             config = self.compile(self.state(), self.usage())
-            content = json.dumps(config, indent=2)
+            content = config_text(config)
             path = self.config_dir / "config.json"
             if not path.exists() or path.read_text() != content:
                 self.write_config(self.validate_config(config))

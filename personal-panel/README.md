@@ -4,7 +4,7 @@
 
 从旧版升级时自动保留账号、原节点、密钥、累计流量与证书，原分享链接可继续使用；启动检查失败恢复原核心。内核由 [公开工作流](../.github/workflows/sing-box-core.yml) 从未修改的官方源码构建，开启官方 `with_quic,with_utls,with_v2ray_api` 标签，支持 Hysteria2 / TUIC、AnyTLS、REALITY 和逐用户流量统计。版本、源码提交及构建信息见 [singbox-source.json](singbox-source.json)。VPS 下载已构建并校验 SHA-256 的发布包。
 
-新安装默认仅监听本机，跳过域名时必须使用 SSH 隧道访问，不再开放公网 HTTP。安装时填写已解析域名、完成证书签发后，面板启用 HTTPS 并保留原访问范围。需要公网登录时可执行 `sudo panelctl access public --strict-host`；支持随机隐蔽路径前缀（`--random-path`）、严格域名校验（`--strict-host`）以及可选 TOTP 两步验证（2FA）。
+全新安装先监听本机，默认在完成域名和证书设置后开启公网 HTTPS。跳过域名时可通过 SSH 隧道访问。已有私有面板执行 `panelctl site` 后仍保留原访问范围，需要公网登录时可执行 `sudo panelctl access public --strict-host`。面板还支持随机路径前缀（`--random-path`）和 TOTP 两步验证（2FA）。
 
 安装、访问、泛域名与多 DNS 自动续签、订阅导出、权限、备份及验证范围见 [根目录 README](../README.md)。安装入口为 [install-personal.sh](../install-personal.sh)。
 

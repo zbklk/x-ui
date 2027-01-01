@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import time
 
-from core import PanelError
+from core import PanelError, config_text
 from stats_rpc import query_stats
 
 CONFIG_DIR = Path("/var/lib/personal-core")
@@ -88,8 +88,7 @@ print(json.dumps(new.compile(state,usage)))
     if result.returncode:
         raise PanelError("原节点、密钥或证书未通过迁移检查；原核心未改动，请先在面板检查现有配置")
     # Ensure stdout is only a complete configuration, never diagnostics.
-    json.loads(result.stdout)
-    return result.stdout
+    return config_text(json.loads(result.stdout))
 
 
 def wait_runtime(ops, stats_port):

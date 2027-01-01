@@ -15,6 +15,18 @@ from core import Core, PanelError
 
 
 class MigrationTests(unittest.TestCase):
+    def test_first_maintenance_does_not_reload_an_unchanged_migration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            core = Core(root / "data", root / "config", test_mode=True, engine="sing-box")
+            output = json.dumps(core.compile(core.state())) + "\n"
+            with patch.object(core_deploy, "permissions", return_value={}), \
+                    patch.object(core_deploy.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output)):
+                snapshot = core_deploy.compile_snapshot(types.SimpleNamespace(INSTALL=root), {}, root / "candidate")
+            (core.config_dir / "config.json").write_text(snapshot)
+            core.maintain()
+            self.assertFalse((core.config_dir / "reload.trigger").exists())
+
     def test_existing_singbox_gains_quic_without_losing_nodes_and_failed_update_restores_binary(self):
         for capable, fail in ((True, False), (False, False), (False, True)):
             with self.subTest(capable=capable, fail=fail), tempfile.TemporaryDirectory() as folder:

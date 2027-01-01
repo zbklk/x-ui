@@ -21,7 +21,12 @@ function toast(msg) {$('toast').textContent=msg;$('toast').hidden=false;clearTim
 async function api(path,method='GET',data) {
   const res=await fetch(path,{method,headers:{...(method!=='GET'?{'Content-Type':'application/json','X-CSRF-Token':csrf}:{})},body:method!=='GET'?JSON.stringify(data??{}):undefined,credentials:'same-origin'});
   const out=await res.json();
-  if(!res.ok){if(res.status===401&&path!=='/api/login')showLogin();throw Error(out.error||'请求失败');}
+  if (!res.ok) {
+    if (res.status === 401 && path !== '/api/login') showLogin();
+    const error = Error(out.error || '请求失败');
+    error.totpRequired = Boolean(out.totp_required);
+    throw error;
+  }
   return out;
 }
 function showLogin() {
@@ -29,6 +34,8 @@ function showLogin() {
   clearFeed();
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   $('workspace').hidden=true;$('login').hidden=false;
+  $('login-otp').hidden = true;
+  $('login-form').elements.totp.value = '';
 }
 function showWorkspace(username){$('login').hidden=true;$('workspace').hidden=false;$('username').textContent=username;}
 function bytes(v){if(!v)return '0 B';const units=['B','KiB','MiB','GiB','TiB'];let i=0;while(v>=1024&&i<4){v/=1024;i++;}return `${v.toFixed(i?1:0)} ${units[i]}`;}
@@ -171,15 +178,90 @@ function render(){
   $('audit').replaceChildren(...status.audit.map(x=>el('li',{},el('span',{},x.action),el('small',{},date(x.at)))));
 }
 async function attempt(fn){try{await fn();}catch(e){toast(e.message);}}
-$('login-form').addEventListener('submit',async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;$('login-error').textContent='';try{const r=await api('/api/login','POST',{username:e.target.elements.username.value,password:e.target.elements.password.value});csrf=r.csrf;e.target.elements.password.value='';showWorkspace(r.username);await refresh();}catch(error){$('login-error').textContent=error.message;}finally{button.disabled=false;}});
+$('login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.target, fields = form.elements, button = form.querySelector('button');
+  button.disabled = true;
+  $('login-error').textContent = '';
+  try {
+    const r = await api('/api/login', 'POST', {
+      username: fields.username.value, password: fields.password.value, totp: fields.totp.value
+    });
+    csrf = r.csrf;
+    fields.password.value = fields.totp.value = '';
+    $('login-otp').hidden = true;
+    showWorkspace(r.username);
+    await refresh();
+  } catch (error) {
+    if (error.totpRequired) {
+      $('login-otp').hidden = false;
+      fields.totp.value = '';
+      fields.totp.focus();
+    }
+    $('login-error').textContent = error.message;
+  } finally { button.disabled = false; }
+});
 $('logout').onclick=()=>attempt(async()=>{await api('/api/logout','POST');showLogin();});
 $('open-account').onclick = () => {
   accountForm.reset();
   accountForm.elements.username.value = $('username').textContent;
   $('account-error').textContent = '';
+  $('account-otp').hidden = !snapshot?.totp_enabled;
+  resetOtp();
   $('account-dialog').showModal();
 };
-$('account-dialog').addEventListener('close', () => accountForm.reset());
+const otpForm = $('otp-form');
+function resetOtp() {
+  const enabled = Boolean(snapshot?.totp_enabled);
+  $('otp-badge').textContent = enabled ? '已启用' : '未启用';
+  $('otp-badge').className = enabled ? 'badge' : 'badge off';
+  $('otp-start').textContent = enabled ? '关闭两步验证' : '绑定身份验证器';
+  $('otp-start').hidden = false;
+  $('otp-start').disabled = false;
+  otpForm.reset();
+  otpForm.hidden = $('otp-enroll').hidden = true;
+  $('otp-secret').textContent = $('otp-error').textContent = '';
+  const image = $('otp-qr');
+  if (image.src) URL.revokeObjectURL(image.src);
+  image.removeAttribute('src');
+}
+$('account-dialog').addEventListener('close', () => {accountForm.reset(); resetOtp();});
+$('otp-cancel').onclick = resetOtp;
+$('otp-start').onclick = async () => {
+  $('otp-start').disabled = true;
+  $('otp-error').textContent = '';
+  try {
+    const enabled = snapshot.totp_enabled;
+    if (!enabled) {
+      const setup = await api('/api/2fa/setup', 'POST');
+      if (!$('account-dialog').open) return;
+      $('otp-qr').src = URL.createObjectURL(new Blob([setup.qr_svg], {type: 'image/svg+xml'}));
+      $('otp-secret').textContent = setup.secret;
+      $('otp-enroll').hidden = false;
+    }
+    $('otp-submit').textContent = enabled ? '确认关闭' : '确认启用';
+    $('otp-start').hidden = true;
+    otpForm.hidden = false;
+    otpForm.scrollIntoView({block:'nearest'});
+  } catch (error) { $('otp-error').textContent = error.message; }
+  finally { $('otp-start').disabled = false; }
+};
+otpForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const fields = otpForm.elements, enabled = snapshot.totp_enabled;
+  $('otp-submit').disabled = true;
+  $('otp-error').textContent = '';
+  try {
+    await api('/api/2fa/' + (enabled ? 'disable' : 'enable'), 'POST', {
+      current_password: fields.current_password.value, code: fields.totp.value
+    });
+    showLogin();
+    $('login-otp').hidden = enabled;
+    $('login-error').textContent = '';
+    toast(enabled ? '两步验证已关闭，请重新登录' : '已启用，请等待下一组动态码后登录');
+  } catch (error) { $('otp-error').textContent = error.message; }
+  finally { $('otp-submit').disabled = false; }
+});
 accountForm.addEventListener('submit', async event => {
   event.preventDefault();
   const fields = accountForm.elements;
@@ -200,7 +282,7 @@ accountForm.addEventListener('submit', async event => {
   try {
     await api('/api/account', 'POST', {
       username, current_password: fields.current_password.value,
-      new_password: fields.new_password.value, confirm_password: fields.confirm_password.value
+      new_password: fields.new_password.value, confirm_password: fields.confirm_password.value, totp: fields.totp.value
     });
     showLogin();
     $('login-form').elements.username.value = username;

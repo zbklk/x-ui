@@ -14,6 +14,7 @@
     <h1>你的节点，自己掌控。</h1><p class="muted">登录私人管理空间</p>
     <label>用户名<input name="username" autocomplete="username" required maxlength="80"></label>
     <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+    <label id="login-otp" hidden>动态验证码<input name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位动态码"></label>
     <button type="submit" class="primary">登录面板 <span>→</span></button>
     <p id="login-error" class="error" role="alert"></p>
     <p class="fine">使用管理员账号与密码登录。首次账号在服务器运行 <code>panelctl admin</code> 创建；可配置 HTTPS 保护登录信息。</p>
@@ -115,9 +116,26 @@ sudo panelctl core rollback</pre><p class="fine">下载校验 SHA-256，先测�
     <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required maxlength="128"></label>
     <label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="7" maxlength="128" placeholder="7–128 个字符，仅改用户名时留空"></label>
     <label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" maxlength="128"></label>
+    <label id="account-otp" hidden>动态验证码<input name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位动态码"></label>
     <p class="fine">保存后，所有已登录设备都需要重新登录。</p>
     <div class="dialog-actions"><span id="account-error" class="error" role="alert"></span><button type="button" data-close="account-dialog">取消</button><button type="submit" class="primary">保存并重新登录</button></div>
   </form>
+  <div class="feed-block">
+    <h3>两步验证<span class="badge off" id="otp-badge">未启用</span></h3>
+    <p class="fine">绑定身份验证器后，登录还需 6 位动态码。手机丢失时可在 VPS 运行 <code>sudo panelctl totp-reset</code> 恢复访问。</p>
+    <button id="otp-start" type="button">绑定身份验证器</button>
+    <form id="otp-form" hidden>
+      <div id="otp-enroll" hidden>
+        <p>用身份验证器扫描，或手动输入下方密钥。请在 10 分钟内完成，勿分享截图。</p>
+        <img id="otp-qr" alt="两步验证绑定二维码">
+        <code id="otp-secret"></code>
+      </div>
+      <label>当前密码<input name="current_password" type="password" autocomplete="current-password" required maxlength="128"></label>
+      <label>动态验证码<input required name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位动态码"></label>
+      <div class="dialog-actions"><button id="otp-cancel" type="button">取消</button><button id="otp-submit" class="primary" type="submit">确认启用</button></div>
+    </form>
+    <p id="otp-error" class="error" role="alert"></p>
+  </div>
 </dialog>
 <dialog id="node-dialog">
   <form id="node-form">

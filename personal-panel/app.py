@@ -16,9 +16,10 @@ from qrcode.image.svg import SvgPathImage
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 
-from access import AccessPolicy
+from access import AccessPolicy, rate_limit_key
 from subscriptions import register_exports, subscription_id
-from accounts import save_admin, validate_password, validate_username
+from accounts import (consume_totp, disable_totp, enable_totp, get_totp, save_admin, start_setup,
+                      totp_uri, validate_password, validate_username)
 from core import VERSION, Core, PanelError, atomic_write, clean_node, owned_site, share_link, uid
 
 COOKIE = "personal_panel_session"
@@ -103,7 +104,7 @@ def create_app(core=None, testing=False):
         return jsonify(ok=True)
 
     def verify_admin(password, username=None):
-        now, ip = time.time(), request.remote_addr or "unknown"
+        now, ip = time.time(), rate_limit_key(request.remote_addr)
         with core.db() as db:
             db.execute("DELETE FROM attempts WHERE at < ?", (now - 900,))
             count = db.execute("SELECT count(*) FROM attempts WHERE ip=?", (ip,)).fetchone()[0]
@@ -127,19 +128,28 @@ def create_app(core=None, testing=False):
         if not isinstance(body, dict):
             raise PanelError("登录格式不正确")
         username, password = body.get("username", ""), body.get("password", "")
-        if not isinstance(username, str) or not isinstance(password, str) or len(username) > 80 or len(password) > 128:
+        code = body.get("totp", "")
+        if (not isinstance(username, str) or not isinstance(password, str) or not isinstance(code, str)
+                or len(username) > 80 or len(password) > 128 or len(code) > 16):
             raise PanelError("登录格式不正确")
         admin, error = verify_admin(password, username)
         if error:
             return error
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         with core.db() as db:
+            # Serialize OTP consumption and session creation with enrollment,
+            # local recovery and password changes. Password hashing is already done.
+            db.execute("BEGIN IMMEDIATE")
+            enabled, secret = get_totp(db)
+            if enabled and not consume_totp(db, secret, code):
+                return jsonify(error="请输入新的 6 位动态验证码", totp_required=True), 401
             # An old password verified just before rotation must not open a new session.
             saved = db.execute("INSERT INTO sessions SELECT ?,?,? FROM admin WHERE id=1 AND password_hash=?",
                                (digest(token), csrf, time.time() + 12 * 3600, admin["password_hash"]))
             if not saved.rowcount:
+                db.rollback()
                 return jsonify(error="账户已更改，请重新登录"), 401
-            db.execute("DELETE FROM attempts WHERE ip=?", (request.remote_addr or "unknown",))
+            db.execute("DELETE FROM attempts WHERE ip=?", (rate_limit_key(request.remote_addr),))
         response = jsonify(ok=True, csrf=csrf, username=admin["username"])
         response.set_cookie(COOKIE, token, max_age=12 * 3600, httponly=True, secure=secure, samesite="Strict", path="/")
         core.audit("管理员登录")
@@ -183,15 +193,65 @@ def create_app(core=None, testing=False):
         if not password and username == admin["username"]:
             raise PanelError("请修改用户名或输入新密码")
         with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current_session(db)
+            enabled, secret = get_totp(db)
+            if enabled and not consume_totp(db, secret, body.get("totp")):
+                raise PanelError("请输入新的 6 位动态验证码")
             save_admin(db, username, password or current, previous_hash=admin["password_hash"])
         core.audit("管理员修改账户")
+        return signed_out()
+
+    def current_session(db):
+        session = digest(request.cookies.get(COOKIE, ""))
+        row = db.execute("SELECT 1 FROM sessions WHERE token_hash=? AND csrf=? AND expires>?",
+                         (session, g.csrf, time.time())).fetchone()
+        if not row:
+            raise PanelError("登录状态已更改，请重新登录")
+        return session
+
+    @app.post("/api/2fa/setup")
+    def setup_2fa():
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            secret = start_setup(db, current_session(db))
+            username = db.execute("SELECT username FROM admin WHERE id=1").fetchone()[0]
+        output = io.BytesIO()
+        qrcode.make(totp_uri(secret, username), image_factory=SvgPathImage, border=4).save(output)
+        return jsonify(secret=secret, qr_svg=output.getvalue().decode("utf-8"))
+
+    @app.post("/api/2fa/<action>")
+    def change_2fa(action):
+        body = request.get_json()
+        if action not in ("enable", "disable") or not isinstance(body, dict):
+            raise PanelError("两步验证格式不正确")
+        password = body.get("current_password")
+        if not isinstance(password, str) or not 1 <= len(password) <= 128:
+            raise PanelError("请输入当前密码")
+        _, error = verify_admin(password)
+        if error:
+            return error
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session = current_session(db)
+            if action == "enable":
+                enable_totp(db, session, body.get("code"))
+            else:
+                enabled, secret = get_totp(db)
+                if not enabled or not consume_totp(db, secret, body.get("code")):
+                    raise PanelError("请输入新的 6 位动态验证码")
+                disable_totp(db)
+            db.execute("DELETE FROM attempts WHERE ip=?", (rate_limit_key(request.remote_addr),))
+        core.audit("管理员启用两步验证" if action == "enable" else "管理员关闭两步验证")
         return signed_out()
 
     @app.get("/api/state")
     def state():
         with core.db() as db:
             subscription = {"enabled": bool(subscription_id(db)), "available": secure and request.is_secure}
-        return jsonify(state=core.state(), usage=core.usage(), status=core.status(), subscription=subscription)
+            enabled, _ = get_totp(db)
+        return jsonify(state=core.state(), usage=core.usage(), status=core.status(),
+                       subscription=subscription, totp_enabled=enabled)
 
     @app.post("/api/nodes")
     def add_node():

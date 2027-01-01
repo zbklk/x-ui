@@ -8,3 +8,6 @@
 #feed-links{margin-top:16px}
 #feed-url{font-family:monospace}
 @media(max-width:760px){.section-title{flex-wrap:wrap;gap:12px}.section-title .button-row{margin:0}.host-metrics{font-size:11px}}
+#otp-qr{display:block;width:216px;height:216px;max-width:100%;margin:12px auto;background:#fff}
+#otp-secret{display:block;text-align:center;overflow-wrap:anywhere;letter-spacing:.05em;user-select:all}
+#account-dialog .feed-block h3{margin-top:20px}

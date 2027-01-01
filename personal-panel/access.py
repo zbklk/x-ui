@@ -9,6 +9,23 @@ from urllib.parse import urlsplit
 DEFAULT_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 
 
+def rate_limit_key(raw_address):
+    """Aggregate public IPv6 clients by /64 to prevent address rotation bypass."""
+    if not raw_address:
+        return "unknown"
+    try:
+        address = ipaddress.ip_address(raw_address)
+        if isinstance(address, ipaddress.IPv6Address):
+            if address.ipv4_mapped:
+                return str(address.ipv4_mapped)
+            if address.is_loopback:
+                return "::1"
+            return str(ipaddress.IPv6Network((address, 64), strict=False))
+        return str(address)
+    except ValueError:
+        return str(raw_address)[:64]
+
+
 @dataclass(frozen=True)
 class AccessPolicy:
     mode: str

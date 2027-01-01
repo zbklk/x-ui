@@ -403,6 +403,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("admin", help="创建或重设管理员，不在命令行传递密码")
     p.add_argument("--username")
+    commands.add_parser("totp-reset", help="仅限本机 root，关闭管理员两步验证并注销所有会话")
     commands.add_parser("maintain")
     commands.add_parser("status")
     p = commands.add_parser("doctor", help="只读检查面板、核心、维护定时器、统计和证书")
@@ -434,6 +435,17 @@ def main():
     p.add_argument("action", choices=("install", "update", "rollback", "migrate"))
     args = parser.parse_args()
     try:
+        if args.command == "totp-reset":
+            root_only()
+            unprivileged_cli()
+            from accounts import disable_totp
+            core = Core()
+            with core.db() as db:
+                disable_totp(db)
+                db.execute("DELETE FROM attempts")
+            core.audit("本机重置管理员两步验证")
+            print("两步验证已关闭，所有会话已注销，密码未更改。")
+            return 0
         if args.command in ("admin", "maintain", "status", "doctor", "check-node"):
             unprivileged_cli()
         if args.command == "admin":

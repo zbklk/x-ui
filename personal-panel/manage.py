@@ -845,6 +845,8 @@ def main():
     commands.add_parser("status", help="输出面板与核心 JSON 状态")
     p = commands.add_parser("doctor", help="一键诊断核心、服务、证书、统计与网络优化状态")
     p.add_argument("--json", action="store_true")
+    p = commands.add_parser("check-node", help="本机测试 sing-box REALITY 节点的 IP 和域名转发，会计入少量流量")
+    p.add_argument("port", type=int, help="入站端口")
     commands.add_parser("tune", help="优化系统 BBR 拥塞控制与 QUIC/UDP 缓冲区参数")
     p = commands.add_parser("firewall", help="防火墙与 Hysteria2 端口跳跃同步")
     p.add_argument("action", choices=("sync",))
@@ -887,7 +889,7 @@ def main():
     p.add_argument("--purge", action="store_true", help="同时删除配置与数据目录（仍保留 /var/backups/personal-panel）")
     args = parser.parse_args()
     try:
-        if args.command in ("admin", "has-admin", "totp-reset", "maintain", "maintain-daemon", "status"):
+        if args.command in ("admin", "has-admin", "totp-reset", "maintain", "maintain-daemon", "status", "check-node"):
             unprivileged_cli()
         if args.command == "admin":
             admin(args)
@@ -921,6 +923,9 @@ def main():
             tune_kernel()
         elif args.command == "doctor":
             return doctor(args)
+        elif args.command == "check-node":
+            from check_node import check_node
+            return check_node(args.port)
         elif args.command == "uninstall":
             uninstall(args)
         elif args.command == "maintain":

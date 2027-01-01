@@ -242,7 +242,7 @@ if [[ -n "$site_domain" ]]; then
 fi
 cat <<'MSG'
 
-Personal Panel 0.6.1 已安装，代理核心为 sing-box（支持 REALITY / Hysteria2 / AnyTLS / TUIC v5 / SS2022）。
+Personal Panel 0.6.2 已安装，代理核心为 sing-box（支持 REALITY / Hysteria2 / AnyTLS / TUIC v5 / SS2022）。
 填入域名且证书配置成功时，请使用上方输出的 HTTPS 域名 + 管理端口登录。
 仅在启用公网 HTTPS 管理时，才需要在云防火墙放行管理端口 TCP。
 旧 x-ui 未被修改；原有 Personal Panel 管理员、节点及数据已保留。

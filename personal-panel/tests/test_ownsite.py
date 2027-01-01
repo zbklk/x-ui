@@ -15,6 +15,7 @@ from urllib.request import urlopen, Request
 import manage
 import ownsite
 from core import Core, DEFAULT_SETTINGS, PanelError, clean_node, owned_site, xray_config
+from singbox import singbox_config
 from test_panel import node
 from test_xray_integration import port, wait_port
 
@@ -101,6 +102,8 @@ class SiteConfigurationTests(unittest.TestCase):
                         self.assertEqual(values["PANEL_BIND"], "127.0.0.1:54322")
                         self.assertEqual(values["PANEL_SITE_PORT"], "8443")
                         self.assertEqual(site.stat().st_mode & 0o777, 0o600)
+                        self.assertNotIn(("restart", "personal-panel-maintain.service"),
+                                         [call.args for call in ops.service.call_args_list])
                 self.assertFalse(ops.certificate.call_args.args[0].panel_https)
 
     def test_existing_cloudflare_credentials_are_reused_without_prompt(self):
@@ -137,8 +140,20 @@ class SiteConfigurationTests(unittest.TestCase):
                 clients = "127.0.0.0/8,198.51.100.11/32" if mode == "public" else "127.0.0.0/8,::1/128"
                 original = f"PANEL_ACCESS={mode}\nPANEL_BIND={bind}\nPANEL_TLS=off\nPANEL_ALLOWED_CLIENTS={clients}\nPANEL_PUBLIC_ADDRESS=203.0.113.10\n"
                 panel.write_text(original)
+                state = {"settings": DEFAULT_SETTINGS, "nodes": [clean_node(dict(node(), dest_port=8443))]}
+                targets = []
+
+                def systemctl(action, *args, **kwargs):
+                    worker = args[-1] == "personal-panel-maintain.service"
+                    if worker and action == "restart":
+                        # Model a fresh systemd process, reading panel.env at startup.
+                        with patch.dict(os.environ, manage.env_values(panel), clear=True):
+                            inbound = singbox_config(state)["inbounds"][0]
+                            targets.append(inbound["tls"]["reality"]["handshake"]["server"])
+                    return types.SimpleNamespace(returncode=0 if worker else 3)
+
                 ops = types.SimpleNamespace(root_only=Mock(), PANEL_ENV=panel, env_values=manage.env_values,
-                    atomic_write=manage.atomic_write, service=Mock(return_value=types.SimpleNamespace(returncode=3)),
+                    atomic_write=manage.atomic_write, service=systemctl,
                     certificate=Mock(), panel_health=Mock(side_effect=PanelError("HTTPS startup failed") if fail else None),
                     AccessPolicy=manage.AccessPolicy, show_access=Mock(), open_management_firewall=Mock(return_value="firewall checked"))
                 with patch.object(ownsite, "SITE_ENV", site), patch.object(ownsite, "choose_port", return_value=8443), patch.object(ownsite, "wait_health"):
@@ -149,8 +164,10 @@ class SiteConfigurationTests(unittest.TestCase):
                         self.assertEqual(panel.read_text(), original)
                         self.assertFalse(site.exists())
                         ops.show_access.assert_not_called()
+                        self.assertEqual(targets, ["127.0.0.1", "example.com"])
                     else:
                         ownsite.setup(args, ops)
+                        self.assertEqual(targets, ["127.0.0.1"])
                         values = manage.env_values(panel)
                         self.assertEqual(values["PANEL_TLS"], "on")
                         self.assertEqual(values["PANEL_PUBLIC_ADDRESS"], "example.com")

@@ -164,6 +164,8 @@ def setup(args, ops):
         raise PanelError("小站目前使用安装器管理的标准证书目录")
     # DNS-01 doesn't need port 80. Credentials remain exclusive to the ACME job.
     ops.certificate(argparse.Namespace(domain=domain, panel_https=False, replace_token=False))
+    refresh_maintainer = False
+    maintainer = "personal-panel-maintain.service"
     try:
         ops.atomic_write(SITE_ENV, f"PANEL_SITE_DOMAIN={domain}\nPANEL_SITE_PORT={port}\nPANEL_TLS_DIR={tls_dir}\n", 0o600)
         ops.service("enable", "personal-site.service")
@@ -175,6 +177,11 @@ def setup(args, ops):
         hosts = values.get("PANEL_ALLOWED_HOSTS", "").split(",")
         values["PANEL_ALLOWED_HOSTS"] = ",".join(dict.fromkeys(h for h in hosts + [domain] if h))
         ops.atomic_write(ops.PANEL_ENV, "".join(f"{k}={v}\n" for k, v in values.items()), 0o600)
+        # Both processes compile the core config. A resident worker with the old
+        # EnvironmentFile would undo the owned site's loopback mapping every 15s.
+        refresh_maintainer = ops.service("is-active", "--quiet", maintainer, check=False).returncode == 0
+        if refresh_maintainer:
+            ops.service("restart", maintainer)
         ops.service("restart", "personal-panel.service")
         ops.panel_health(ops.AccessPolicy.from_env(values))
     except (OSError, PanelError, subprocess.SubprocessError):
@@ -188,6 +195,8 @@ def setup(args, ops):
                 ops.service("restart", "personal-site.service", check=False)
             else:
                 ops.service("stop", "personal-site.service", check=False)
+        if refresh_maintainer:
+            ops.service("restart", maintainer, check=False)
         ops.service("restart", "personal-panel.service", check=False)
         raise PanelError("小站设置未完成，已恢复原面板与小站设置；已签发的证书保留，可修复后重试") from None
     print(ops.open_management_firewall(port))

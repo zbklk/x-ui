@@ -414,6 +414,14 @@ class SingboxIntegrationTests(unittest.TestCase):
                     finally:
                         client.terminate(); client.wait(timeout=5)
         reality = nodes[-1]
+        # The CLI uses the exported client with a loopback address. A closed
+        # node port must fail even when the HTTP fixture is directly reachable.
+        from check_node import fetch
+        from subscriptions import _singbox_outbound
+        outbound = _singbox_outbound(reality, reality["clients"][0], "127.0.0.1", "node-check")
+        url = f"http://127.0.0.1:{origin}/"
+        self.assertTrue(fetch(SINGBOX, outbound, url))
+        self.assertFalse(fetch(SINGBOX, dict(outbound, server_port=port()), url))
         # This exact no-ML-KEM profile was rejected by Xray 26.10.29. It must
         # authenticate and carry real HTTPS traffic with the replacement server.
         socks_port = port()

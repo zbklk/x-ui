@@ -366,6 +366,64 @@ class SingboxIntegrationTests(unittest.TestCase):
         limited = self.core.compile(state, self.core.usage())["inbounds"][0]
         self.assertEqual([u["name"] for u in limited["users"]], [n["clients"][1]["id"] + "@personal-panel"])
 
+    def test_reality_subscription_imports_carry_https(self):
+        """Exercise the delivered client fields, independent of the server-side test client builder."""
+        import base64
+        from subscriptions import collect_entries, export_base64, export_singbox
+
+        site_port = port()
+        with (self.root / "import-site.log").open("wb") as output:
+            site = subprocess.Popen([sys.executable, str(ROOT / "site_server.py")],
+                                    env=dict(os.environ, PANEL_SITE_PORT=str(site_port), PANEL_TLS_DIR=str(self.root)),
+                                    stdout=output, stderr=output)
+        site.panel_log = self.root / "import-site.log"
+        self.processes.append(site)
+        wait_port(site_port, site)
+        origin = self.origin(tls=True)
+        node = self.sample("vless-reality")
+        node.update(address="127.0.0.1", dest_port=site_port)
+        state = self.core.state()
+        state["nodes"] = [node]
+        state["settings"]["block_private"] = False  # Isolated loopback fixtures.
+        with patch.dict(os.environ, PANEL_SITE_DOMAIN="example.com", PANEL_SITE_PORT=str(site_port)):
+            server = self.start(self.core.compile(state), "import-server")
+        wait_port(self.core.stats_port, server)
+        entries = collect_entries(state, {}, time.time())
+        link = base64.b64decode(export_base64(entries), validate=True).decode()
+        uri = urlsplit(link)
+        self.assertEqual((uri.scheme, uri.hostname, uri.port), ("vless", "127.0.0.1", node["port"]))
+        params = parse_qs(uri.query, strict_parsing=True)
+        self.assertTrue(all(len(values) == 1 for values in params.values()))
+        q = {key: values[0] for key, values in params.items()}
+        # Parse the actual URI, without falling back to any fixture credentials.
+        xray = {
+            "inbounds": [{"listen": "127.0.0.1", "port": port(), "protocol": "socks", "settings": {"auth": "noauth"}}],
+            "outbounds": [{
+                "protocol": uri.scheme,
+                "settings": {"vnext": [{"address": uri.hostname, "port": uri.port, "users": [
+                    {"id": unquote(uri.username), "flow": q["flow"], "encryption": q["encryption"]}]}]},
+                "streamSettings": {"network": q["type"], "security": q["security"], "realitySettings": {
+                    "fingerprint": q["fp"], "serverName": q["sni"], "password": q["pbk"], "shortId": q["sid"]}},
+            }],
+        }
+        profile = export_singbox(entries)
+        # Keep the entire profile including group selection. Only the local
+        # listener and the automatic latency check must point to test ports.
+        profile["inbounds"][0]["listen_port"] = port()
+        for outbound in profile["outbounds"]:
+            if outbound["type"] == "urltest":
+                outbound["url"] = f"http://127.0.0.1:{self.origin()}/"
+        for engine, config, field in (("xray", xray, "port"), ("sing-box", profile, "listen_port")):
+            with self.subTest(engine=engine):
+                socks = config["inbounds"][0][field]
+                process = self.start(config, "import-" + engine, engine=engine)
+                try:
+                    wait_port(socks, process)
+                    self.assertIn(PAYLOAD, self.transfer(socks, origin, tls=True))
+                finally:
+                    process.terminate()
+                    process.wait(timeout=5)
+
     def test_all_protocols_multi_user_transfer_stats_and_legacy_reality(self):
         origin, https_origin = self.origin(), self.origin(tls=True)
         site_port = port()

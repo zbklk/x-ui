@@ -56,6 +56,7 @@ sudo panelctl check-node 23456
 ## 自动验证与实机边界
 
 - [面板测试](https://github.com/zbklk/x-ui/actions/workflows/personal-panel.yml?query=branch%3Adev%2Fpanel-0.5-compatible)覆盖 Python 3.10、3.11、3.12，包含六种协议、实际 sing-box 与 Xray、REALITY HTTPS 传输、账号保护、导出、令牌撤销和失败恢复。3.12 额外运行 Chrome 浏览器和真实 systemd 测试。
-- [安装验证](https://github.com/zbklk/x-ui/actions/workflows/panel-dev-install.yml)只在这个分支的 GitHub 托管临时环境运行。全新安装和已有 0.5.0 升级分别使用不同机器。检查原账号登录、非零流量、配置和二进制摘要、核心进程号、旧分享链接及新增入站。安装测试使用仅本机监听，不使用生产域名、证书或账号。
+- [安装验证](https://github.com/zbklk/x-ui/actions/workflows/panel-dev-install.yml)只在这个分支的 GitHub 托管临时环境运行。全新安装和已有 0.5.0 升级分别使用不同机器。检查原账号登录、非零流量、配置和二进制摘要、核心进程号、旧分享链接和二维码及新增入站。安装测试使用仅本机监听，不使用生产域名、证书或账号。
+- REALITY 订阅测试将 Base64 导出的链接解析为 Xray 客户端配置，并单独加载 sing-box 导出的 JSON。两者都要经过真实的本机入站取回 HTTPS 测试页的完整正文。网页测试会延迟首个状态响应，确认登录后第一次新建入站时小站预填信息已就绪，并在 360、393、420 像素宽度下检查弹窗。
 - HTTPS 和续签逻辑用临时证书及测试替身验证。没有用生产 DNS Token 发起公开签发。浏览器测试覆盖界面和二维码显示，无法代表 iOS 端导入与联网结果。
 - 发布前应在独立测试机上，以同一网络和客户端对比稳定版与开发版。分别测试小火箭和 v2rayN 的旧链接、新建入站二维码、在线订阅及 HTTPS 网页访问，再检查双向流量和服务重启记录。单次延迟不能替代网页测试。发布前还需要单独审查测试分支的安装来源，并取得明确授权。

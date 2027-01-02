@@ -135,8 +135,28 @@ class BrowserTest(unittest.TestCase):
         self.js("q('#account-dialog').close()")
         self.wait("!q('#otp-secret').textContent && !q('#otp-qr').hasAttribute('src')")
         self.assertEqual(cfg.read_bytes(), before)
-        self.webdriver("POST", self.session + "/window/rect", {"width":420, "height":844})
-        self.wait("document.documentElement.scrollWidth <= window.innerWidth")
-        self.js("q('#new-node').click()")
-        self.wait("q('#node-dialog').open && q('#node-form [name=short_id]').value.length > 0")
-        self.assertTrue(self.js("return q('#node-dialog').scrollWidth <= q('#node-dialog').clientWidth + 1"))
+        # Browser windows can impose a minimum width. Set and verify the actual
+        # viewport instead, then check the session restoration path as well.
+        self.webdriver("POST", self.session + "/refresh", {})
+        self.wait("!q('#workspace').hidden && q('#node-count').textContent === '1 / 1'")
+        for width in (360, 393, 420):
+            with self.subTest(width=width):
+                self.webdriver("POST", self.session + "/goog/cdp/execute", {
+                    "cmd": "Emulation.setDeviceMetricsOverride",
+                    "params": {"mobile": True, "width": width, "height": 844, "deviceScaleFactor": 2}})
+                self.wait(f"document.documentElement.clientWidth === {width}")
+                self.assertLessEqual(self.js("return document.documentElement.scrollWidth"), width)
+                for button, dialog, ready in (
+                    (".client-buttons button", "share-dialog", "q('#share-qr').naturalWidth > 0"),
+                    ("#open-export", "export-dialog", "true"),
+                    ("#new-node", "node-dialog", "q('#node-form [name=short_id]').value.length > 0"),
+                ):
+                    self.js("q(arguments[0]).click()", button)
+                    self.wait(f"q('#{dialog}').open && {ready}")
+                    dims = self.js("const d = q(arguments[0]); return [d.offsetWidth, d.scrollWidth - d.clientWidth]",
+                                   "#" + dialog)
+                    self.js("q(arguments[0]).close()", "#" + dialog)
+                    self.assertLessEqual(dims[0], width, dialog)
+                    self.assertLessEqual(dims[1], 1, dialog)
+        self.assertEqual(cfg.read_bytes(), before)
+        print("Browser session restore and node, QR and export dialogs passed at 360, 393 and 420 CSS pixels")

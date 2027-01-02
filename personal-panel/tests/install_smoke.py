@@ -1,5 +1,6 @@
 """Disposable GitHub-hosted Ubuntu installation check. No access to a user's VPS."""
 import base64
+import hashlib
 from http.cookiejar import CookieJar
 import json
 import os
@@ -84,9 +85,10 @@ class Client:
 
     def snapshot(self):
         data = self.request("state")
-        links = [self.request("share/" + n["id"] + "/" + c["id"])["link"]
-                 for n in data["state"]["nodes"] for c in n["clients"]]
-        return (data["state"], data["usage"], links, root("sha256sum", CONFIG, CORE), pid())
+        paths = [n["id"] + "/" + c["id"] for n in data["state"]["nodes"] for c in n["clients"]]
+        links = [self.request("share/" + path)["link"] for path in paths]
+        qr = [hashlib.sha256(self.request("qr/" + path, raw=True)).digest() for path in paths]
+        return (data["state"], data["usage"], links, qr, root("sha256sum", CONFIG, CORE), pid())
 
 
 def main(scenario):
@@ -127,14 +129,14 @@ def main(scenario):
         install(script, sha, job_token)
     current = Client(password, "0.5.1-dev")
     if scenario == "upgrade":
-        assert before == current.snapshot(), "Account, nodes, traffic, links, config, binary or PID changed"
-        print("Existing credentials, settings, usage, URI, compiled configuration, core binary and PID preserved")
+        assert before == current.snapshot(), "Account, nodes, traffic, links, QR, config, binary or PID changed"
+        print("Existing credentials, settings, usage, URI, QR, compiled configuration, core binary and PID preserved")
     current.add_node()
     after = current.snapshot()
     if scenario == "upgrade":
         assert before[0]["nodes"] == after[0]["nodes"][:1] and after[1][cid] == before[1][cid]
-        assert after[2][0] == before[2][0]
-        print("Existing link and nonzero uploads/downloads preserved after a second node was created")
+        assert after[2][0] == before[2][0] and after[3][0] == before[3][0]
+        print("Existing link, QR and nonzero uploads/downloads preserved after a second node was created")
     assert base64.b64decode(current.request("export/base64", raw=True)).decode().splitlines() == after[2]
     assert json.loads(root("panelctl", "doctor", "--json"))["ok"]
     assert current.snapshot() == after

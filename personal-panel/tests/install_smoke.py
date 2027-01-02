@@ -31,10 +31,17 @@ def pid():
     return output("systemctl", "show", "personal-core.service", "-p", "MainPID", "--value")
 
 
-def install(script, sha):
-    subprocess.run(["sudo", "-n", "env", "PANEL_SOURCE_REF=" + sha,
-                    "PANEL_ACCESS=private", f"PANEL_PORT={PORT}", "bash", str(script)],
-                   check=True, stdin=subprocess.DEVNULL, timeout=420)
+def install(script, sha, job_token):
+    # Hosted runners can exhaust GitHub's shared anonymous API limit. Scope the
+    # job's read-only credential to api.github.com, never to release downloads.
+    with tempfile.TemporaryDirectory() as folder:
+        auth = Path(folder) / "api.netrc"
+        auth.touch(mode=0o600)
+        auth.write_text("machine api.github.com login x-access-token password " + job_token + "\n")
+        (Path(folder) / ".curlrc").write_text(f'netrc-optional\nnetrc-file = "{auth}"\n')
+        subprocess.run(["sudo", "-n", "env", "CURL_HOME=" + folder, "PANEL_SOURCE_REF=" + sha,
+                        "PANEL_ACCESS=private", f"PANEL_PORT={PORT}", "bash", str(script)],
+                       check=True, stdin=subprocess.DEVNULL, timeout=420)
     assert Path("/opt/personal-panel/SOURCE_COMMIT").read_text().strip() == sha
     assert root("panelctl", "access", "check")
     for unit in ("personal-panel.service", "personal-core.service", "personal-panel-maintain.timer"):
@@ -88,6 +95,7 @@ def main(scenario):
             or os.getenv("GITHUB_REF") != "refs/heads/dev/panel-0.5-compatible"
             or scenario not in ("fresh", "upgrade") or os.geteuid() == 0):
         sys.exit("This test runs only in the development branch's hosted CI job")
+    job_token = os.environ.pop("CI_REPO_READ_TOKEN")
     for target in ("/opt/personal-panel", "/etc/personal-panel", "/var/lib/personal-panel", "/var/lib/personal-core"):
         root("test", "!", "-e", target)
     sha = os.environ["GITHUB_SHA"]
@@ -102,9 +110,9 @@ def main(scenario):
         if scenario == "upgrade":
             stable = Path(folder) / "stable.sh"
             stable.write_bytes(subprocess.check_output(["git", "show", BASE + ":install-personal.sh"]))
-            install(stable, BASE)
+            install(stable, BASE, job_token)
         else:
-            install(script, sha)
+            install(script, sha, job_token)
     subprocess.run(["sudo", "-n", "panelctl", "admin", "--username", "owner"],
                    input=(password + "\n") * 2, text=True, capture_output=True, check=True, timeout=30)
     if scenario == "upgrade":
@@ -116,7 +124,7 @@ def main(scenario):
         old.request("restore", backup)
         before = old.snapshot()
         assert before[1] == backup["usage"]
-        install(script, sha)
+        install(script, sha, job_token)
     current = Client(password, "0.5.1-dev")
     if scenario == "upgrade":
         assert before == current.snapshot(), "Account, nodes, traffic, links, config, binary or PID changed"

@@ -93,9 +93,25 @@ class BrowserTest(unittest.TestCase):
         self.webdriver("POST", self.session + "/url", {"url": f"http://127.0.0.1:{server.server_port}/"})
 
     def test_create_reality_share_qr_and_optional_controls(self):
-        self.wait("!q('#login').hidden && document.readyState==='complete'")
-        self.js("q('#login-form [name=username]').value='tester';"
-                "q('#login-form [name=password]').value='browser-test-only'; q('#login-form').requestSubmit()")
+        self.wait("!q('#login').hidden && !q('#login-form button').disabled && document.readyState==='complete'")
+        # Hold the initial state request to exercise a fast first click deterministically.
+        requested, resume = threading.Event(), threading.Event()
+        status = self.core.status
+
+        def delayed_status():
+            requested.set()
+            if not resume.wait(15):
+                raise TimeoutError("Browser did not release the first state response")
+            return status()
+
+        with patch.object(self.core, "status", delayed_status):
+            try:
+                self.js("q('#login-form [name=username]').value='tester';"
+                        "q('#login-form [name=password]').value='browser-test-only'; q('#login-form').requestSubmit()")
+                self.assertTrue(requested.wait(10))
+                self.assertTrue(self.js("return q('#workspace').hidden && q('#login-form button').disabled"))
+            finally:
+                resume.set()
         self.wait("!q('#workspace').hidden && q('#node-count').textContent === '0 / 0' && !q('#empty').hidden")
         self.js("q('#new-node').click()")
         self.wait("q('#node-dialog').open && q('#node-form [name=public_key]').value.length > 30")

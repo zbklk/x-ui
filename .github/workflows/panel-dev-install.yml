@@ -23,4 +23,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Test the pinned installer on a disposable hosted runner
+        env:
+          CI_REPO_READ_TOKEN: ${{ github.token }}
         run: python3 personal-panel/tests/install_smoke.py "${{ matrix.scenario }}"

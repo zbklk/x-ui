@@ -54,12 +54,11 @@ def export_base64(entries):
     return base64.b64encode("\n".join(links).encode()).decode("ascii")
 
 
-def _yaml_scalar(value):
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    return json.dumps(str(value), ensure_ascii=True)
+def _yaml_flow(value):
+    # YAML readers may reject JSON surrogate pairs. Keep emoji as UTF-8,
+    # escaping control characters and line separators inside quoted values.
+    return re.sub(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]",
+                  lambda m: f"\\u{ord(m[0]):04x}", json.dumps(value, ensure_ascii=False))
 
 
 def _clash_proxy(node, client, address, label):
@@ -150,26 +149,26 @@ def export_clash(entries):
     for node, client, address, label in _unique_labels(entries):
         proxy = _clash_proxy(node, client, address, label)
         names.append(label)
-        lines.append("  - " + json.dumps(proxy, ensure_ascii=True))
+        lines.append("  - " + _yaml_flow(proxy))
     if not names:
         lines.append("  []")
     lines.append("proxy-groups:")
     select_list = names + ["DIRECT"]
-    lines.append("  - name: " + _yaml_scalar("PROXY"))
+    lines.append("  - name: " + _yaml_flow("PROXY"))
     lines.append("    type: select")
     lines.append("    proxies:")
     if names:
-        lines.append("      - " + _yaml_scalar("AUTO"))
+        lines.append("      - " + _yaml_flow("AUTO"))
     for name in select_list:
-        lines.append("      - " + _yaml_scalar(name))
+        lines.append("      - " + _yaml_flow(name))
     if names:
-        lines.append("  - name: " + _yaml_scalar("AUTO"))
+        lines.append("  - name: " + _yaml_flow("AUTO"))
         lines.append("    type: url-test")
-        lines.append("    url: " + _yaml_scalar("https://www.gstatic.com/generate_204"))
+        lines.append("    url: " + _yaml_flow("https://www.gstatic.com/generate_204"))
         lines.append("    interval: 300")
         lines.append("    proxies:")
         for name in names:
-            lines.append("      - " + _yaml_scalar(name))
+            lines.append("      - " + _yaml_flow(name))
     lines.extend([
         "rules:",
         "  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",

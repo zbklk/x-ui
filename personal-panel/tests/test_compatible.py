@@ -109,6 +109,17 @@ class ExportTests(unittest.TestCase):
                            input=json.dumps(sb).encode(), check=True, timeout=10)
         self.assertEqual((self.core.state(), self.core.usage(), config.read_bytes(), marker.read_bytes()), before)
 
+    def test_clash_names_preserve_emoji_and_escape_yaml_line_breaks(self):
+        raw = fixtures.node()
+        raw["name"] = '🇯🇵 "测试": #1\u2028line\u0085end'
+        self.add(raw)
+        clash = self.get("/api/export/clash").get_data(as_text=True)
+        self.assertEqual(clash.count("🇯🇵"), 3)
+        self.assertNotIn("\u2028", clash)
+        self.assertNotIn("\u0085", clash)
+        proxy = next(json.loads(line[4:]) for line in clash.splitlines() if line.startswith('  - {"name":'))
+        self.assertEqual(proxy["name"], raw["name"] + " / " + raw["clients"][0]["name"])
+
     def test_reality_fresh_random_port_and_owned_site(self):
         raw = fixtures.node()
         raw.pop("port")

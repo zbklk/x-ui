@@ -37,12 +37,30 @@ function showLogin() {
   $('login-otp').hidden = true;
   $('login-form').elements.totp.value = '';
 }
-function showWorkspace(username){$('login').hidden=true;$('workspace').hidden=false;$('username').textContent=username;}
+async function showWorkspace(session) {
+  // Site defaults and the public address must be available on the very first click.
+  snapshot = await api('/api/state');
+  render();
+  csrf = session.csrf;
+  $('username').textContent = session.username;
+  $('login').hidden = true;
+  $('workspace').hidden = false;
+}
 function bytes(v){if(!v)return '0 B';const units=['B','KiB','MiB','GiB','TiB'];let i=0;while(v>=1024&&i<4){v/=1024;i++;}return `${v.toFixed(i?1:0)} ${units[i]}`;}
 function date(v){return v?new Date(v*1000).toLocaleString():'不限期';}
 function localInput(v){if(!v)return '';const d=new Date(v*1000);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
 function userState(c,u){if(!c.enabled)return '已禁用';if(c.expires_at&&c.expires_at<=Date.now()/1000)return '已到期';if(c.quota_bytes&&u.up+u.down>=c.quota_bytes)return '额度用尽';return '可用';}
-async function refresh(){if(refreshing||!csrf)return;refreshing=true;try{snapshot=await api('/api/state');render();}finally{refreshing=false;}}
+async function refresh() {
+  if (refreshing || !csrf) return;
+  const token = csrf;
+  refreshing = true;
+  try {
+    const state = await api('/api/state');
+    if (csrf !== token) return;
+    snapshot = state;
+    render();
+  } finally { refreshing = false; }
+}
 function renderHealth(status) {
   const info = status.core_service || {};
   const state = status.core_status;
@@ -185,17 +203,16 @@ async function attempt(fn){try{await fn();}catch(e){toast(e.message);}}
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target, fields = form.elements, button = form.querySelector('button');
+  if (button.disabled) return;
   button.disabled = true;
   $('login-error').textContent = '';
   try {
     const r = await api('/api/login', 'POST', {
       username: fields.username.value, password: fields.password.value, totp: fields.totp.value
     });
-    csrf = r.csrf;
     fields.password.value = fields.totp.value = '';
     $('login-otp').hidden = true;
-    showWorkspace(r.username);
-    await refresh();
+    await showWorkspace(r);
   } catch (error) {
     if (error.totpRequired) {
       $('login-otp').hidden = false;
@@ -344,5 +361,11 @@ $('restore').onclick=()=>$('restore-file').click();
 $('restore-file').onchange=()=>attempt(async()=>{const file=$('restore-file').files[0];$('restore-file').value='';if(!file)return;if(file.size>32*1024*1024)throw Error('备份不能超过 32 MiB');if(!confirm('恢复将替换本面板的入站、用户、设置和累计流量。继续？'))return;await api('/api/restore','POST',JSON.parse(await file.text()));toast('备份已恢复');await refresh();});
 $('rollback').onclick=()=>attempt(async()=>{if(confirm('回退到上一次保存配置前的状态？')){await api('/api/rollback','POST');toast('已回退');await refresh();}});
 $('restart-core').onclick=()=>attempt(async()=>{if(confirm('重启代理核心 会短暂中断节点连接。继续？')){await api('/api/restart-core','POST');toast('已请求重启');setTimeout(()=>attempt(refresh),2000);}});
-(async()=>{try{const r=await api('/api/session');csrf=r.csrf;showWorkspace(r.username);await refresh();}catch{showLogin();}})();
+(async () => {
+  const submit = $('login-form').querySelector('[type=submit]');
+  submit.disabled = true;
+  try { await showWorkspace(await api('/api/session')); }
+  catch { showLogin(); }
+  finally { submit.disabled = false; }
+})();
 setInterval(()=>{if(!document.hidden&&!$('workspace').hidden&&!document.querySelector('dialog[open]'))attempt(refresh);},15000);

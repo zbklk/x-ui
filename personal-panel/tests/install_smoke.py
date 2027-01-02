@@ -110,7 +110,12 @@ def main(scenario):
     if scenario == "upgrade":
         old = Client(password, "0.5.0")
         old.add_node()
+        backup = old.request("backup")
+        cid = backup["state"]["nodes"][0]["clients"][0]["id"]
+        backup["usage"] = {cid: {"up": 123456, "down": 987654}}
+        old.request("restore", backup)
         before = old.snapshot()
+        assert before[1] == backup["usage"]
         install(script, sha)
     current = Client(password, "0.5.1-dev")
     if scenario == "upgrade":
@@ -118,6 +123,10 @@ def main(scenario):
         print("Existing credentials, settings, usage, URI, compiled configuration, core binary and PID preserved")
     current.add_node()
     after = current.snapshot()
+    if scenario == "upgrade":
+        assert before[0]["nodes"] == after[0]["nodes"][:1] and after[1][cid] == before[1][cid]
+        assert after[2][0] == before[2][0]
+        print("Existing link and nonzero uploads/downloads preserved after a second node was created")
     assert base64.b64decode(current.request("export/base64", raw=True)).decode().splitlines() == after[2]
     assert json.loads(root("panelctl", "doctor", "--json"))["ok"]
     assert current.snapshot() == after

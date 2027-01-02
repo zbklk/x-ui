@@ -2,6 +2,12 @@
 
 > **测试版，仅用于隔离环境。** 从 [0.5.0](https://github.com/zbklk/x-ui/commit/3230c29fc71f59bb9ccc4af6002e254e48a4ba8c) 开始，保持 sing-box 1.14.4 和六种入站。此分支仍使用同一安装目录和服务名，不能与稳定版在一台 VPS 上并排安装。正常使用请继续选择 [main](https://github.com/zbklk/x-ui/tree/main)。
 
+### 测试版入口
+
+[功能对照、安装与验收](personal-panel/COMPATIBILITY.md) · [与稳定版比较](https://github.com/zbklk/x-ui/compare/main...dev/panel-0.5-compatible)
+
+本分支增加可选两步验证、三种格式的下载与订阅、系统状态、流量明细和本机诊断。在线订阅与两步验证默认关闭。下方保留稳定版说明，其中的 `main` 安装命令安装稳定版。
+
 ## 稳定版 0.5.0 原始说明
 
 独立实现的私人节点管理面板，当前版本 **0.5.0**，默认核心为 **sing-box 1.14.4**（含 QUIC / Hysteria2 与逐用户统计模块）。

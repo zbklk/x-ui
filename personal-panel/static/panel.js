@@ -167,14 +167,18 @@ function render(){
     const edit=el('button',{onclick:()=>openNode(n)},'编辑 / 用户');
     const toggle=el('button',{onclick:()=>attempt(async()=>{await api(`/api/nodes/${n.id}`,'PUT',{...n,enabled:!n.enabled});await refresh();})},n.enabled?'停用':'启用');
     const del=el('button',{class:'danger',onclick:()=>attempt(async()=>{if(confirm(`删除入站“${n.name}”及其用户？`)){await api(`/api/nodes/${n.id}`,'DELETE');await refresh();}})},'删除');
+    const nodeTotal = n.clients.reduce((sum, c) => {
+      const u = usage[c.id];
+      return u ? sum + u.up + u.down : sum;
+    }, 0);
     const title=el('h3',{},n.name,el('span',{class:`badge ${n.enabled?'':'off'}`},n.enabled?'启用':'停用'));
-    const header=el('div',{class:'node-head'},el('div',{class:'node-heading'},el('div',{class:'node-icon'},'↗'),el('div',{},title,el('div',{class:'node-meta'},`${names[n.protocol]} · ${n.listen}:${n.port}`))),el('div',{class:'node-actions'},edit,toggle,del));
+    const header=el('div',{class:'node-head'},el('div',{class:'node-heading'},el('div',{class:'node-icon'},'↗'),el('div',{},title,el('div',{class:'node-meta'},`${names[n.protocol]} · ${n.listen}:${n.port} · 合计 ${bytes(nodeTotal)}`))),el('div',{class:'node-actions'},edit,toggle,del));
     const clients=el('div',{class:'clients'});
     for(const c of n.clients){const u=usage[c.id]||{up:0,down:0};clients.append(el('div',{class:'client-row'},el('div',{},el('span',{},c.name,el('span',{class:`badge ${userState(c,u)==='可用'?'':'off'}`},userState(c,u))),el('small',{}, `↑ ${bytes(u.up)} · ↓ ${bytes(u.down)} · ${bytes(u.up+u.down)} / ${c.quota_bytes?bytes(c.quota_bytes):'不限量'} · ${c.expires_at?`到期 ${date(c.expires_at)}`:'不限期'}`)),el('div',{class:'client-buttons'},el('button',{onclick:()=>attempt(()=>openShare(n.id,c.id))},'分享 / 二维码'),el('button',{onclick:()=>attempt(async()=>{if(confirm(`重置“${c.name}”累计流量？`)){await api(`/api/usage/${c.id}/reset`,'POST');await refresh();}})},'重置流量'))));}
     $('nodes').append(el('article',{class:'node'},header,clients));
   }
   const f=$('settings-form');
-  if(!f.contains(document.activeElement))for(const [k,v] of Object.entries(state.settings)){const input=f.elements[k];if(input.type==='checkbox')input.checked=v;else input.value=v;}
+  if(!f.contains(document.activeElement))for(const [k,v] of Object.entries(state.settings)){const input=f.elements[k];if(!input)continue;if(input.type==='checkbox')input.checked=v;else input.value=v;}
   $('audit').replaceChildren(...status.audit.map(x=>el('li',{},el('span',{},x.action),el('small',{},date(x.at)))));
 }
 async function attempt(fn){try{await fn();}catch(e){toast(e.message);}}

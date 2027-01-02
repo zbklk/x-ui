@@ -59,7 +59,7 @@ def _yaml_scalar(value):
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
-    return json.dumps(str(value), ensure_ascii=False)
+    return json.dumps(str(value), ensure_ascii=True)
 
 
 def _clash_proxy(node, client, address, label):
@@ -150,7 +150,7 @@ def export_clash(entries):
     for node, client, address, label in _unique_labels(entries):
         proxy = _clash_proxy(node, client, address, label)
         names.append(label)
-        lines.append("  - " + json.dumps(proxy, ensure_ascii=False))
+        lines.append("  - " + json.dumps(proxy, ensure_ascii=True))
     if not names:
         lines.append("  []")
     lines.append("proxy-groups:")
@@ -275,12 +275,16 @@ def export_singbox(entries):
 
 
 def register_exports(app, core, tls):
-    def export(fmt, *, download):
+    def export(fmt, *, token=None):
         if fmt not in FORMATS:
             return "", 404
         # One consistent read, even if maintenance or an edit runs in parallel.
         with core.db() as db:
             db.execute("BEGIN")
+            if token is not None:
+                expected = subscription_id(db)
+                if not expected or not hmac.compare_digest(expected, hashlib.sha256(token.encode()).hexdigest()):
+                    return "", 404
             state = json.loads(db.execute("SELECT body FROM state WHERE id=1").fetchone()[0])
             usage = {cid: {"up": up, "down": down} for cid, up, down in db.execute("SELECT client_id,up,down FROM usage")}
         entries = collect_entries(state, usage, time.time())
@@ -293,7 +297,7 @@ def register_exports(app, core, tls):
             body = export_clash(entries)
         else:
             body = export_base64(entries)
-        disposition = "attachment" if download else "inline"
+        disposition = "attachment" if token is None else "inline"
         return app.response_class(body, mimetype=mime, headers={
             "Subscription-Userinfo": userinfo_header(entries, usage),
             "Profile-Update-Interval": "12",
@@ -302,7 +306,7 @@ def register_exports(app, core, tls):
 
     @app.get("/api/export/<fmt>")
     def export_download(fmt):
-        return export(fmt, download=True)
+        return export(fmt)
 
     @app.post("/api/subscription")
     def subscription_change():
@@ -328,8 +332,4 @@ def register_exports(app, core, tls):
         # The global Host and source checks apply to this route too.
         if not tls or not request.is_secure or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
             return "", 404
-        with core.db() as db:
-            expected = subscription_id(db)
-        if not expected or not hmac.compare_digest(expected, hashlib.sha256(token.encode()).hexdigest()):
-            return "", 404
-        return export(fmt, download=False)
+        return export(fmt, token=token)

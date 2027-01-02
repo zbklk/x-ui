@@ -1,3 +1,5 @@
+> **当前为 0.5.1-dev 独立开发分支。** 新增功能和安装验证见[版本对照](COMPATIBILITY.md)。下方为基线说明。
+
 # Personal Panel 0.5.0
 
 新实现的自用面板，默认代理核心为 **sing-box 1.14.4**，支持 VLESS、Trojan、VMess、Shadowsocks 2022 和 Hysteria2，不依赖旧 Go 面板或闭源发布包。

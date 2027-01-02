@@ -131,6 +131,40 @@ assert 'stats_error' not in current['status']['stats']
 def pid():
  return subprocess.check_output(['systemctl','show','personal-core.service','--property=MainPID','--value'],text=True).strip()
 before_pid=pid()
+# Use the real HTTPS server. Never send share URLs, subscription keys or credentials to the log.
+def request_local(method, path, payload=None, authenticated=False):
+ conn=http.client.HTTPSConnection('example.com',55444,context=context,timeout=5)
+ conn._create_connection=lambda address,timeout,source_address=None:socket.create_connection(('127.0.0.1',55444),timeout)
+ headers={'Content-Type':'application/json'}
+ if authenticated:
+  headers.update({'Cookie':cookie.split(';')[0],'X-CSRF-Token':json.loads(body)['csrf']})
+ try:
+  conn.request(method,path,json.dumps(payload) if payload is not None else None,headers)
+  res=conn.getresponse()
+  return res.status,res.read(),res.headers
+ finally:
+  conn.close()
+
+assert current['subscription']=={'available':True,'enabled':False}
+assert current['totp_enabled'] is False
+status,issued,_=request_local('POST','/api/subscription',{'action':'issue'},True)
+assert status==200
+path='/sub/'+json.loads(issued)['token']+'/'
+for fmt in ('base64','clash','singbox'):
+ status,profile,headers=request_local('GET',path+fmt)
+ assert status==200 and profile
+ assert headers['Cache-Control']=='no-store'
+ assert 'upload=123; download=456;' in headers['Subscription-Userinfo']
+ assert request_local('GET','/api/export/'+fmt,authenticated=True)[1]==profile
+status,new,_=request_local('POST','/api/subscription',{'action':'issue'},True)
+assert status==200 and request_local('GET',path+'base64')[0]==404
+path='/sub/'+json.loads(new)['token']+'/base64'
+assert request_local('GET',path)[0]==200
+assert request_local('POST','/api/subscription',{'action':'revoke'},True)[0]==200
+assert request_local('GET',path)[0]==404
+assert pid()==before_pid
+print('HTTPS export, guest feed, real usage headers, rotation and revocation passed without restarting the core')
+
 settings=dict(current['state']['settings'],loglevel='info')
 conn=http.client.HTTPSConnection('example.com',55444,context=context,timeout=3)
 conn._create_connection=lambda address,timeout,source_address=None:socket.create_connection(('127.0.0.1',55444),timeout)

@@ -2,7 +2,7 @@ name: Isolated 0.5 panel installation
 
 on:
   push:
-    branches: ['dev/panel-0.5-compatible']
+    branches: ['main', 'dev/panel-0.5-compatible']
     paths: ['personal-panel/**', 'install-personal.sh', '.github/workflows/panel-dev-install.yml']
 
 permissions:
@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   verify:
-    if: github.repository == 'zbklk/x-ui' && github.ref == 'refs/heads/dev/panel-0.5-compatible'
+    if: github.repository == 'zbklk/x-ui' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev/panel-0.5-compatible')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, upgrade]
+        scenario: [fresh, upgrade, dev-upgrade]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -1,6 +1,6 @@
-> **当前为 0.5.1-dev 独立开发分支。** 新增功能和安装验证见[版本对照](COMPATIBILITY.md)。下方为基线说明。
+# Personal Panel 0.5.1
 
-# Personal Panel 0.5.0
+从 0.5.0 或 0.5.1-dev 升级可使用[根目录安装命令](../README.md#安装与访问)。两步验证和 HTTPS 订阅默认关闭。查看[版本对照、导出、账户恢复与诊断](COMPATIBILITY.md)。
 
 新实现的自用面板，默认代理核心为 **sing-box 1.14.4**，支持 VLESS、Trojan、VMess、Shadowsocks 2022 和 Hysteria2，不依赖旧 Go 面板或闭源发布包。
 

@@ -14,6 +14,10 @@ from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Requ
 import uuid
 
 BASE = "3230c29fc71f59bb9ccc4af6002e254e48a4ba8c"
+UPGRADES = {
+    "upgrade": (BASE, "0.5.0"),
+    "dev-upgrade": ("f366821917620fbfffd5bc30c316d65b6989d363", "0.5.1-dev"),
+}
 PORT = 55322
 ROOT = Path(__file__).resolve().parents[2]
 CORE = "/opt/personal-panel/core/sing-box"
@@ -94,9 +98,9 @@ class Client:
 def main(scenario):
     if (os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("GITHUB_REPOSITORY") != "zbklk/x-ui"
-            or os.getenv("GITHUB_REF") != "refs/heads/dev/panel-0.5-compatible"
-            or scenario not in ("fresh", "upgrade") or os.geteuid() == 0):
-        sys.exit("This test runs only in the development branch's hosted CI job")
+            or os.getenv("GITHUB_REF") not in ("refs/heads/main", "refs/heads/dev/panel-0.5-compatible")
+            or scenario not in ("fresh", *UPGRADES) or os.geteuid() == 0):
+        sys.exit("This test runs only in the hosted installation workflow for approved branches")
     job_token = os.environ.pop("CI_REPO_READ_TOKEN")
     for target in ("/opt/personal-panel", "/etc/personal-panel", "/var/lib/personal-panel", "/var/lib/personal-core"):
         root("test", "!", "-e", target)
@@ -107,18 +111,20 @@ def main(scenario):
         "core_deploy.py", "ownsite.py", "site_server.py", "requirements.txt", "deploy/*.service",
         "deploy/*.path", "deploy/*.timer", "deploy/*.sh"))], check=True)
     script = ROOT / "install-personal.sh"
+    assert 'ref=${PANEL_SOURCE_REF:-main}' in script.read_text()
     password = secrets.token_urlsafe(24)
-    with tempfile.TemporaryDirectory() as folder:
-        if scenario == "upgrade":
-            stable = Path(folder) / "stable.sh"
-            stable.write_bytes(subprocess.check_output(["git", "show", BASE + ":install-personal.sh"]))
-            install(stable, BASE, job_token)
-        else:
-            install(script, sha, job_token)
+    if scenario in UPGRADES:
+        previous_sha, previous_version = UPGRADES[scenario]
+        with tempfile.TemporaryDirectory() as folder:
+            previous = Path(folder) / "previous.sh"
+            previous.write_bytes(subprocess.check_output(["git", "show", previous_sha + ":install-personal.sh"]))
+            install(previous, previous_sha, job_token)
+    else:
+        install(script, sha, job_token)
     subprocess.run(["sudo", "-n", "panelctl", "admin", "--username", "owner"],
                    input=(password + "\n") * 2, text=True, capture_output=True, check=True, timeout=30)
-    if scenario == "upgrade":
-        old = Client(password, "0.5.0")
+    if scenario in UPGRADES:
+        old = Client(password, previous_version)
         old.add_node()
         backup = old.request("backup")
         cid = backup["state"]["nodes"][0]["clients"][0]["id"]
@@ -127,13 +133,13 @@ def main(scenario):
         before = old.snapshot()
         assert before[1] == backup["usage"]
         install(script, sha, job_token)
-    current = Client(password, "0.5.1-dev")
-    if scenario == "upgrade":
+    current = Client(password, "0.5.1")
+    if scenario in UPGRADES:
         assert before == current.snapshot(), "Account, nodes, traffic, links, QR, config, binary or PID changed"
         print("Existing credentials, settings, usage, URI, QR, compiled configuration, core binary and PID preserved")
     current.add_node()
     after = current.snapshot()
-    if scenario == "upgrade":
+    if scenario in UPGRADES:
         assert before[0]["nodes"] == after[0]["nodes"][:1] and after[1][cid] == before[1][cid]
         assert after[2][0] == before[2][0] and after[3][0] == before[3][0]
         print("Existing link, QR and nonzero uploads/downloads preserved after a second node was created")

@@ -164,7 +164,7 @@ for (const button of document.querySelectorAll('[data-feed]')) {
 
 function render(){
   const {state,usage,status}=snapshot;
-  $('version').textContent = 'v' + status.version + ' · 测试版';
+  $('version').textContent = 'v' + status.version;
   renderHealth(status);
   renderSubscription(snapshot.subscription);
   $('node-count').textContent=`${state.nodes.length} / ${state.nodes.reduce((n,x)=>n+x.clients.length,0)}`;

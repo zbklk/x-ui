@@ -1,16 +1,8 @@
-# Personal Panel · 0.5.1-dev 独立测试分支
+# Personal Panel · 0.5.1
 
-> **测试版，仅用于隔离环境。** 从 [0.5.0](https://github.com/zbklk/x-ui/commit/3230c29fc71f59bb9ccc4af6002e254e48a4ba8c) 开始，保持 sing-box 1.14.4 和六种入站。此分支仍使用同一安装目录和服务名，不能与稳定版在一台 VPS 上并排安装。正常使用请继续选择 [main](https://github.com/zbklk/x-ui/tree/main)。
+自用节点管理面板。默认核心为 **sing-box 1.14.4**，支持 QUIC、Hysteria2 和逐用户流量统计。0.5.1 沿用 0.5.0 的六种入站、REALITY 配置、单条分享链接和二维码，新增系统状态、入站流量汇总、导出与订阅、两步验证和本机诊断。
 
-### 测试版入口
-
-[功能对照、安装与验收](personal-panel/COMPATIBILITY.md) · [与稳定版比较](https://github.com/zbklk/x-ui/compare/main...dev/panel-0.5-compatible)
-
-本分支增加可选两步验证、三种格式的下载与订阅、系统状态、流量明细和本机诊断。在线订阅与两步验证默认关闭。下方保留稳定版说明，其中的 `main` 安装命令安装稳定版。
-
-## 稳定版 0.5.0 原始说明
-
-独立实现的私人节点管理面板，当前版本 **0.5.0**，默认核心为 **sing-box 1.14.4**（含 QUIC / Hysteria2 与逐用户统计模块）。
+[版本对照与使用说明](personal-panel/COMPATIBILITY.md) · [安装和升级验证](https://github.com/zbklk/x-ui/actions/workflows/panel-dev-install.yml?query=branch%3Amain)
 
 管理面板**默认只监听本机**，避免在公网明文 HTTP 传输登录凭据。安装时配置域名并完成证书签发后，可通过 **HTTPS 域名 + 管理端口** 公网登录；未启用 HTTPS 时请通过 SSH 隧道访问。Cloudflare API Token 与网页进程隔离，并提供自动续签、配置校验、流量额度和备份恢复。采用 Python / Flask / Gunicorn / SQLite 与 sing-box 官方源码统计构建，前端无需外部 CDN。
 
@@ -38,7 +30,7 @@ ssh -N -L 54322:127.0.0.1:54322 root@SERVER_IP
 
 然后在浏览器访问 `http://127.0.0.1:54322/`；若已启用 HTTPS，按证书覆盖的域名访问。使用安装时创建的账号登录。无人值守安装不会创建默认账号，可在 VPS 运行 `sudo panelctl admin`。
 
-登录后，点右上角 **账户设置**，输入当前密码即可修改用户名、密码或两者。仅改用户名时，新密码和确认框留空。保存后所有设备需重新登录。忘记密码时可通过 SSH 在 VPS 上运行 `sudo panelctl admin` 重设。
+登录后，点右上角 **账户设置**，输入当前密码即可修改用户名、密码或两者。已开启两步验证时还需输入动态码。仅改用户名时，新密码和确认框留空。保存后所有设备需重新登录。忘记密码时可通过 SSH 在 VPS 上运行 `sudo panelctl admin` 重设。
 
 公网管理必须启用 HTTPS；`panelctl access public` 在没有证书时会拒绝执行。SSH 隧道模式允许本机 HTTP，因为流量通过 SSH 加密。已配置的 HTTPS 在升级时保留。
 
@@ -48,13 +40,15 @@ ssh -N -L 54322:127.0.0.1:54322 root@SERVER_IP
 
 ### 已有面板升级
 
-再次执行上方同一条安装命令即可。原来的管理员、密码、节点、流量与证书保留。**旧版公网 HTTP 实例升级时会先改为本机 / SSH 隧道管理**；完成域名 HTTPS 配置后恢复公网入口。如未配置域名，将继续保持私有模式，避免明文账号密码泄露。
+从 **0.5.0 或 0.5.1-dev** 升级，先备份，再执行上方同一条主分支安装命令。原来的管理员、密码、节点、流量与证书保留。无需重建入站或更换原分享链接。安装完成后运行 `panelctl status` 核对版本，运行 `panelctl doctor` 检查服务。
+
+**旧版公网 HTTP 实例升级时会先改为本机 / SSH 隧道管理**；完成域名 HTTPS 配置后恢复公网入口。如未配置域名，将继续保持私有模式，避免明文账号密码泄露。
 
 已有公网 HTTPS 实例继续保持公网 HTTPS；明确通过 `panelctl access private` 设为私有模式的实例，升级后仍保持私有模式，不会自动对公网开放。管理端口可直接回车保留。
 
 ### 0.4.x 升级并增加 Hysteria2
 
-执行上方同一条安装命令即可升级到 0.5.0。安装器会检查现有 sing-box；缺少 QUIC 时自动安装含 `with_quic,with_utls,with_v2ray_api` 的固定构建，校验原配置及统计 API。更新失败会恢复原核心二进制。已支持 QUIC 的核心保持原版本。
+执行上方同一条安装命令即可升级到 0.5.1。安装器会检查现有 sing-box；缺少 QUIC 时自动安装含 `with_quic,with_utls,with_v2ray_api` 的固定构建，校验原配置及统计 API。更新失败会恢复原核心二进制。已支持 QUIC 的核心保持原版本。
 
 **已有 VLESS、Trojan、VMess、Shadowsocks 节点及账号、密钥、累计流量和证书保留。** 更新核心会短暂中断连接，原分享链接可继续使用。安装完成后刷新面板，“新建入站”的协议列表即可选择 **Hysteria2 · QUIC · TLS**。
 
@@ -97,6 +91,9 @@ panelctl access public --port 55443
 | 协议 | VLESS REALITY Vision、VLESS WS TLS、VMess WS TLS、Trojan TCP TLS、SS2022 AES-128-GCM、Hysteria2 |
 | 用户 | 单端口多用户、启停、UUID / 密码、到期时间、累计流量额度 |
 | 分享 | 分享链接、本地二维码、IPv4 / IPv6 分享地址；通过安全管理入口复制链接 |
+| 导出与订阅 | Base64、Clash/Mihomo YAML 和 sing-box JSON。在线订阅默认关闭，需要 HTTPS，可重发或停用 |
+| 账户保护 | 可选动态验证码（TOTP），默认关闭。遗失验证器可在 VPS 用 root 执行 `panelctl totp-reset` |
+| 监控与诊断 | 系统负载、内存、磁盘、核心状态、上传和下载明细、入站汇总、`panelctl doctor` 和 `panelctl check-node 端口` |
 | 管理访问 | 首次安装默认本机 / SSH 隧道；成功配置域名证书后启用公网 HTTPS；支持来源限制 |
 | 出站 | 默认仅 IPv4；可切换双栈；默认阻止访问本机及内网 |
 | 配置 | 校验 REALITY 密钥对、TLS SNI、新端口和核心配置后写入；独立服务加载 |
@@ -104,6 +101,8 @@ panelctl access public --port 55443
 | 自有网站 | 可选独立静态 HTTPS 小站、TLS 1.3 / HTTP/2、自有域名 REALITY 默认值、端口冲突与循环检查 |
 | 恢复 | JSON 导出 / 恢复、上次配置回退、每日备份保留最近 7 份 |
 | 核心 | 固定官方源码版本、统计构建 SHA-256 校验、更新前校验配置、失败恢复及二进制回滚 |
+
+**订阅链接仅供管理员自用。** 文件和订阅包含所有可导出用户的连接凭据。给单个用户分享时，请使用对应的单条链接或二维码。停用订阅只会阻止再次下载，已导入的节点仍可使用。
 
 REALITY 可使用安装器创建的自有小站，或自行选择并验证其他 TLS 目标。REALITY 入站本身和 SS2022 无需证书；自有 HTTPS 目标网站及 TLS 协议需要证书。自有目标更便于维护，但不保证在所有网络下比第三方目标更合适。
 
@@ -231,7 +230,7 @@ sudo journalctl -u personal-panel-maintain.service -n 40 --no-pager
 
 再次运行新安装脚本可更新面板，短暂停止面板及统计任务。0.3.x 的 Xray 实例自动迁移到 sing-box；0.4.x 的 sing-box 若缺少 QUIC，会自动更新到支持 Hysteria2 的固定构建。已支持 QUIC 的实例保留现有核心，其他版本更新需显式运行核心更新命令。更新前 SQLite 备份至 `/var/backups/personal-panel/`，保留最近 7 份。
 
-网页支持下载、恢复 JSON 备份及回退上次状态。备份包含节点私钥、用户凭据与流量，不含管理员密码、Cloudflare Token 或证书私钥。自动备份位于 `/var/lib/personal-panel/auto-backups/`，每天 UTC 日期一份、保留最近 7 份；离机保存请自行加密。
+网页支持下载、恢复 JSON 备份及回退上次状态。备份包含节点私钥、用户凭据与流量，不含管理员密码、两步验证密钥、订阅授权、Cloudflare Token 或证书私钥。自动备份位于 `/var/lib/personal-panel/auto-backups/`，每天 UTC 日期一份、保留最近 7 份；离机保存请自行加密。
 
 旧 x-ui 数据库不能直接导入：用不同端口并行测试，手动迁移需要的节点，再自行停用旧服务。不要把旧 `x-ui.db` 覆盖到新数据库。
 
@@ -263,16 +262,16 @@ sudo journalctl -u personal-panel-maintain.service -n 40 --no-pager
 | `/var/lib/personal-acme` | ACME 用户独占的账户、Token 缓存和签发状态 |
 | `/var/lib/personal-panel-tls` | 证书用户可写、面板用户只读；私钥 0640 |
 
-密码使用 scrypt 哈希；随机会话 Token 只存摘要；Cookie 为 HttpOnly / SameSite=Strict，HTTPS 时启用 Secure；写请求检查 CSRF / Origin；按来源 IP 持久化限制登录失败次数，其他来源的失败不会锁住所有用户。拥有服务器 root 权限的人仍能读取节点密钥与证书。
+密码使用 scrypt 哈希；随机会话 Token 只存摘要；Cookie 为 HttpOnly / SameSite=Strict，HTTPS 时启用 Secure；写请求检查 CSRF / Origin；IPv4 按来源地址、IPv6 按 /64 网段限制登录失败次数。拥有服务器 root 权限的人仍能读取节点密钥与证书。
 
 ## 限制与验证范围
 
-- 当前版本没有旧 x-ui 的全部 Telegram、订阅、设备数限制、自定义完整 JSON 和传输方式，也没有旧数据库迁移器。
+- 当前版本仅提供管理员聚合订阅。未提供独立用户订阅、设备数限制、自定义完整 JSON 或旧 x-ui 数据库迁移器。
 - 额度不是实时计费边界，约 15 秒检查一次，可能超额；异常重启前尚未采集的尾部流量可能丢失，不用于对外计费。
 - `::` 在部分系统上接受双栈；严格仅 IPv6 入站需配合防火墙。网页进程不能完整试绑低于 1024 的端口；端口检查与实际绑定间也存在竞争窗口，请确认核心状态。
 - 未来核心可能移除协议，更新前保留备份。初装固定版本见 `personal-panel/upstream.json`。
 - 测试覆盖认证、CSRF、IP 白名单、备份恢复、额度、续签流程模拟、迁移及更新失败恢复；sing-box 的六种协议多用户传输 / 统计测试包含 Hysteria2 的 TCP / UDP 转发、Salamander、错误密码拒绝，以及 REALITY Vision 的真实 HTTPS、非 ML-KEM 指纹和域名解析到内网地址后的访问阻断。小站验证 TLS 1.3、HTTP/2 与证书域名。
-- [GitHub Actions 验证记录](https://github.com/zbklk/x-ui/actions/runs/41386039743)：Python 3.10 / 3.11 / 3.12 的 78 项测试通过；真实 systemd 环境覆盖旧核心迁移、旧 sing-box 自动补齐 QUIC、启动失败恢复、原账号 HTTPS 登录、Hysteria2 入站加载、统计读取及证书部署后的服务加载。
+- [面板自动化测试](https://github.com/zbklk/x-ui/actions/workflows/personal-panel.yml?query=branch%3Amain)覆盖 Python 3.10、3.11 和 3.12。3.12 另用 Chrome 检查网页，用 systemd 验证核心迁移、启动失败恢复、原账号 HTTPS 登录、订阅重发与撤销、Hysteria2 入站加载及证书部署后的服务加载。
 - 首次安装仍需在自己的 VPS 确认公网访问，并用自己的域名 / Token 完成真实 ACME 签发。自动化测试中的续签流程模拟不等于真实 CA 签发，也不构成第三方安全审计。
 
 ## 本地测试
